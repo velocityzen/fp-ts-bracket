@@ -100,9 +100,10 @@ const result = await copy(); // Either<Error, void>
 
 **Disclaimer**. Based on [fp-ts-bootstrap](https://github.com/Avaq/fp-ts-bootstrap)
 
-- [docs](https://velocityzen.github.io/fp-ts-bracket/), generated from the
-  source with `npm run docs` (docs-ts runs from `tools/docs` with its own
-  TypeScript 5). `tests/examples.test.ts` type-checks and runs the examples.
+- [API reference](https://velocityzen.github.io/fp-ts-bracket/), generated
+  from the source with `npm run docs` by
+  [fp-ts-docs](https://github.com/velocityzen/fp-ts-docs), which also
+  type-checks and runs every example.
 - [fp-ts docs](https://gcanti.github.io/fp-ts)
 - [ecosystem](https://gcanti.github.io/fp-ts/ecosystem/)
 
