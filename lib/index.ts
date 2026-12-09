@@ -5,4 +5,4 @@
 /**
  * @since 1.0.0
  */
-export * as Bracket from "./Bracket";
+export * as Bracket from "./Bracket.js";

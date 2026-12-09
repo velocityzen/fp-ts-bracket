@@ -6,8 +6,8 @@ import {
   Chain3,
   Chain3C,
   Chain4,
-} from "fp-ts/lib/Chain";
-import { Either } from "fp-ts/lib/Either";
+} from "fp-ts/lib/Chain.js";
+import { Either } from "fp-ts/lib/Either.js";
 import {
   FromEither,
   FromEither1,
@@ -17,7 +17,7 @@ import {
   FromEither3C,
   FromEither4,
   fromEitherK,
-} from "fp-ts/lib/FromEither";
+} from "fp-ts/lib/FromEither.js";
 import {
   FromIO,
   FromIO1,
@@ -26,7 +26,7 @@ import {
   FromIO3,
   FromIO3C,
   FromIO4,
-} from "fp-ts/lib/FromIO";
+} from "fp-ts/lib/FromIO.js";
 import {
   FromTask,
   FromTask1,
@@ -35,15 +35,16 @@ import {
   FromTask3,
   FromTask3C,
   FromTask4,
-} from "fp-ts/lib/FromTask";
+} from "fp-ts/lib/FromTask.js";
 import {
   Functor,
   Functor1,
   Functor2,
   Functor3,
   Functor4,
-} from "fp-ts/lib/Functor";
-import {
+} from "fp-ts/lib/Functor.js";
+// types only, so the import is erased; fp-ts/lib/HKT is a folder at runtime
+import type {
   HKT,
   HKT2,
   Kind,
@@ -55,9 +56,9 @@ import {
   URIS3,
   URIS4,
 } from "fp-ts/lib/HKT";
-import { IO } from "fp-ts/lib/IO";
-import { Task } from "fp-ts/lib/Task";
-import { flow } from "fp-ts/lib/function";
+import { IO } from "fp-ts/lib/IO.js";
+import { Task } from "fp-ts/lib/Task.js";
+import { flow } from "fp-ts/lib/function.js";
 
 /** @internal */
 export function as<F extends URIS4>(

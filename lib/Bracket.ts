@@ -3,33 +3,33 @@
  *
  * @since 1.0.0
  */
-import { Applicative2 } from "fp-ts/lib/Applicative";
+import { Applicative2 } from "fp-ts/lib/Applicative.js";
 import {
   Apply2,
   apS as apS_,
   sequenceS as sequenceS_,
   sequenceT as sequenceT_,
-} from "fp-ts/lib/Apply";
-import { Chain2, bind as bind_ } from "fp-ts/lib/Chain";
-import * as E from "fp-ts/lib/Either";
-import { FromEither2 } from "fp-ts/lib/FromEither";
-import { FromIO2 } from "fp-ts/lib/FromIO";
-import { FromTask2 } from "fp-ts/lib/FromTask";
+} from "fp-ts/lib/Apply.js";
+import { Chain2, bind as bind_ } from "fp-ts/lib/Chain.js";
+import * as E from "fp-ts/lib/Either.js";
+import { FromEither2 } from "fp-ts/lib/FromEither.js";
+import { FromIO2 } from "fp-ts/lib/FromIO.js";
+import { FromTask2 } from "fp-ts/lib/FromTask.js";
 import {
   Functor2,
   bindTo as bindTo_,
   flap as flap_,
   let as let_,
-} from "fp-ts/lib/Functor";
-import { IO } from "fp-ts/lib/IO";
-import { Monad2 } from "fp-ts/lib/Monad";
-import { MonadIO2 } from "fp-ts/lib/MonadIO";
-import { MonadTask2 } from "fp-ts/lib/MonadTask";
-import { NaturalTransformation22 } from "fp-ts/lib/NaturalTransformation";
-import { Pointed2 } from "fp-ts/lib/Pointed";
-import * as RNEA from "fp-ts/lib/ReadonlyNonEmptyArray";
-import * as T from "fp-ts/lib/Task";
-import * as TE from "fp-ts/lib/TaskEither";
+} from "fp-ts/lib/Functor.js";
+import { IO } from "fp-ts/lib/IO.js";
+import { Monad2 } from "fp-ts/lib/Monad.js";
+import { MonadIO2 } from "fp-ts/lib/MonadIO.js";
+import { MonadTask2 } from "fp-ts/lib/MonadTask.js";
+import { NaturalTransformation22 } from "fp-ts/lib/NaturalTransformation.js";
+import { Pointed2 } from "fp-ts/lib/Pointed.js";
+import * as RNEA from "fp-ts/lib/ReadonlyNonEmptyArray.js";
+import * as T from "fp-ts/lib/Task.js";
+import * as TE from "fp-ts/lib/TaskEither.js";
 import {
   asUnit as asUnit_,
   as as as_,
@@ -37,8 +37,8 @@ import {
   tapIO as tapIO_,
   tapTask as tapTask_,
   tap as tap_,
-} from "./internal";
-import { dual } from "./internalGenreics";
+} from "./internal.js";
+import { dual } from "./internalGenreics.js";
 
 /**
  * @category type lambdas

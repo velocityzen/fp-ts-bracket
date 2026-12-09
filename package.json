@@ -2,18 +2,50 @@
   "name": "fp-ts-bracket",
   "version": "0.3.0",
   "description": "Bracket monad for fp-ts",
+  "type": "commonjs",
   "main": "build/cjs/index.js",
-  "types": "build/types/index.d.ts",
+  "module": "build/esm/index.js",
+  "types": "build/cjs/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./build/esm/index.d.ts",
+        "default": "./build/esm/index.js"
+      },
+      "require": {
+        "types": "./build/cjs/index.d.ts",
+        "default": "./build/cjs/index.js"
+      }
+    },
+    "./Bracket": {
+      "import": {
+        "types": "./build/esm/Bracket.d.ts",
+        "default": "./build/esm/Bracket.js"
+      },
+      "require": {
+        "types": "./build/cjs/Bracket.d.ts",
+        "default": "./build/cjs/Bracket.js"
+      }
+    },
+    "./build/*.js": "./build/*.js",
+    "./build/*": "./build/*.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "build"
+  ],
+  "sideEffects": false,
   "engines": {
     "node": ">=22"
   },
   "scripts": {
     "docs": "npx docs-ts",
     "prebuild": "rimraf ./build",
-    "build": "run-p build:*",
-    "build:cjs": "tsc --outDir build/cjs --target esnext --module commonjs",
-    "build:esm": "tsc --outDir build/esm --target esnext --module esnext",
-    "build:types": "tsc --outDir build/types --target esnext --declaration --emitDeclarationOnly",
+    "build": "rimraf build && run-p build:*",
+    "postbuild": "node -e \"const fs = require('fs'); fs.writeFileSync('build/cjs/package.json', JSON.stringify({ type: 'commonjs' })); fs.writeFileSync('build/esm/package.json', JSON.stringify({ type: 'module' }))\"",
+    "check:package": "publint --strict && attw --pack . --profile node16 && node scripts/check-package.mjs",
+    "build:cjs": "tsc --outDir build/cjs --target esnext --module commonjs --declaration",
+    "build:esm": "tsc --outDir build/esm --target esnext --module esnext --declaration",
     "compile": "tsc -p tsconfig.eslint.json",
     "format": "prettier . --check",
     "compile:watch": "npm run compile -- --watch",
@@ -45,6 +77,7 @@
     "fp-ts": "^2.16.0"
   },
   "devDependencies": {
+    "@arethetypeswrong/cli": "0.18.5",
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.20.7",
     "@unsplash/ts-namespace-import-plugin": "^1.0.0",
@@ -54,6 +87,7 @@
     "jest-fp-ts-matchers": "^0.5.0",
     "npm-run-all2": "^9.1.0",
     "prettier": "^3.10.2",
+    "publint": "0.3.25",
     "release-it": "^21.2.0",
     "rimraf": "^6.1.4",
     "typescript": "~6.0.3",
