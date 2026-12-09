@@ -24,6 +24,8 @@ import {
   sorted,
   withoutExits,
   World,
+  stacks,
+  useStackLimit,
 } from "./support";
 
 // MM-1160: random plans, run with the library, against the reference model.
@@ -77,105 +79,109 @@ const shapes: Record<string, Shape> = {
   }),
 };
 
-describe.each(Object.entries(shapes))("%s", (_, shape) => {
-  test("forgets its runs", () =>
-    hegel.testAsync(async (tc) => {
-      const chaos = drawChaos(tc);
-      const root = label(shape(tc, chaos));
-      const use = tc.draw(anyUses, "use");
+describe.each(stacks)("nested brackets run $name", ({ limit }) => {
+  useStackLimit(limit);
 
-      // whatever one run did, the next does what the model says for it,
-      // though its resources behave differently on every second run
-      const world = new World();
-      const task = build(world, root)(world.use(use));
-      for (const run of [0, 1, 2, 3]) {
-        world.run = run;
-        world.log.length = 0;
-        const settled = await settle(task);
+  describe.each(Object.entries(shapes))("%s", (_, shape) => {
+    test("forgets its runs", () =>
+      hegel.testAsync(async (tc) => {
+        const chaos = drawChaos(tc);
+        const root = label(shape(tc, chaos));
+        const use = tc.draw(anyUses, "use");
+
+        // whatever one run did, the next does what the model says for it,
+        // though its resources behave differently on every second run
+        const world = new World();
+        const task = build(world, root)(world.use(use));
+        for (const run of [0, 1, 2, 3]) {
+          world.run = run;
+          world.log.length = 0;
+          const settled = await settle(task);
+          world.check();
+
+          const expected = interpret(root, use, run);
+          expect(settled, `run ${String(run)}`).toStrictEqual(expected.settled);
+          expect(sorted(withoutExits(world.log))).toStrictEqual(
+            sorted(expected.log),
+          );
+        }
+      }));
+  });
+
+  describe("random plans", () => {
+    test("do what the model says, release everything, and keep order", () =>
+      hegel.testAsync(async (tc) => {
+        const chaos = drawChaos(tc);
+        const root = label(tc.draw(plans(chaos), "plan"));
+        const use = tc.draw(anyUses, "use");
+
+        const world = new World();
+        const settled = await settle(build(world, root)(world.use(use)));
         world.check();
 
-        const expected = interpret(root, use, run);
-        expect(settled, `run ${String(run)}`).toStrictEqual(expected.settled);
-        expect(sorted(withoutExits(world.log))).toStrictEqual(
-          sorted(expected.log),
-        );
-      }
-    }));
-});
-
-describe("random plans", () => {
-  test("do what the model says, release everything, and keep order", () =>
-    hegel.testAsync(async (tc) => {
-      const chaos = drawChaos(tc);
-      const root = label(tc.draw(plans(chaos), "plan"));
-      const use = tc.draw(anyUses, "use");
-
-      const world = new World();
-      const settled = await settle(build(world, root)(world.use(use)));
-      world.check();
-
-      const expected = interpret(root, use);
-      expect(settled).toStrictEqual(expected.settled);
-      expect(sorted(withoutExits(world.log))).toStrictEqual(
-        sorted(expected.log),
-      );
-      expect(exitMismatches(world.log, expected.exits)).toStrictEqual([]);
-      expect(orderingViolations(root, world.log)).toStrictEqual([]);
-    }));
-
-  test("of many parts do what the model says too", () =>
-    hegel.testAsync(async (tc) => {
-      const chaos = drawChaos(tc);
-      const parts = tc.draw(
-        gs.arrays(plans(chaos, { maxDepth: 3, maxLeaves: 6 }), {
-          minSize: 3,
-          maxSize: 8,
-        }),
-        "parts",
-      );
-      const root = label(
-        tc.draw(gs.booleans(), "parallel")
-          ? { kind: "par", via: "sequenceArray", children: parts }
-          : { kind: "seq", via: "sequenceSeqArray", children: parts },
-      );
-      const use = tc.draw(anyUses, "use");
-
-      const world = new World();
-      const settled = await settle(build(world, root)(world.use(use)));
-      world.check();
-
-      const expected = interpret(root, use);
-      expect(settled).toStrictEqual(expected.settled);
-      expect(sorted(withoutExits(world.log))).toStrictEqual(
-        sorted(expected.log),
-      );
-      expect(exitMismatches(world.log, expected.exits)).toStrictEqual([]);
-      expect(orderingViolations(root, world.log)).toStrictEqual([]);
-    }));
-
-  test("run again, do what the model says for each run", () =>
-    hegel.testAsync(async (tc) => {
-      const chaos = drawChaos(tc);
-      const root = label(tc.draw(plans(chaos, { maxLeaves: 8 }), "plan"));
-      const use = tc.draw(anyUses, "use");
-
-      // a bracket is a description: running it again runs everything again,
-      // and nothing one run did carries over to the next, though its
-      // resources may behave differently
-      const world = new World();
-      const task = build(world, root)(world.use(use));
-      for (const run of [0, 1, 2]) {
-        world.run = run;
-        world.log.length = 0;
-        const settled = await settle(task);
-        world.check();
-
-        const expected = interpret(root, use, run);
-        expect(settled, `run ${String(run)}`).toStrictEqual(expected.settled);
+        const expected = interpret(root, use);
+        expect(settled).toStrictEqual(expected.settled);
         expect(sorted(withoutExits(world.log))).toStrictEqual(
           sorted(expected.log),
         );
         expect(exitMismatches(world.log, expected.exits)).toStrictEqual([]);
-      }
-    }));
+        expect(orderingViolations(root, world.log)).toStrictEqual([]);
+      }));
+
+    test("of many parts do what the model says too", () =>
+      hegel.testAsync(async (tc) => {
+        const chaos = drawChaos(tc);
+        const parts = tc.draw(
+          gs.arrays(plans(chaos, { maxDepth: 3, maxLeaves: 6 }), {
+            minSize: 3,
+            maxSize: 8,
+          }),
+          "parts",
+        );
+        const root = label(
+          tc.draw(gs.booleans(), "parallel")
+            ? { kind: "par", via: "sequenceArray", children: parts }
+            : { kind: "seq", via: "sequenceSeqArray", children: parts },
+        );
+        const use = tc.draw(anyUses, "use");
+
+        const world = new World();
+        const settled = await settle(build(world, root)(world.use(use)));
+        world.check();
+
+        const expected = interpret(root, use);
+        expect(settled).toStrictEqual(expected.settled);
+        expect(sorted(withoutExits(world.log))).toStrictEqual(
+          sorted(expected.log),
+        );
+        expect(exitMismatches(world.log, expected.exits)).toStrictEqual([]);
+        expect(orderingViolations(root, world.log)).toStrictEqual([]);
+      }));
+
+    test("run again, do what the model says for each run", () =>
+      hegel.testAsync(async (tc) => {
+        const chaos = drawChaos(tc);
+        const root = label(tc.draw(plans(chaos, { maxLeaves: 8 }), "plan"));
+        const use = tc.draw(anyUses, "use");
+
+        // a bracket is a description: running it again runs everything again,
+        // and nothing one run did carries over to the next, though its
+        // resources may behave differently
+        const world = new World();
+        const task = build(world, root)(world.use(use));
+        for (const run of [0, 1, 2]) {
+          world.run = run;
+          world.log.length = 0;
+          const settled = await settle(task);
+          world.check();
+
+          const expected = interpret(root, use, run);
+          expect(settled, `run ${String(run)}`).toStrictEqual(expected.settled);
+          expect(sorted(withoutExits(world.log))).toStrictEqual(
+            sorted(expected.log),
+          );
+          expect(exitMismatches(world.log, expected.exits)).toStrictEqual([]);
+        }
+      }));
+  });
 });

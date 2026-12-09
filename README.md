@@ -87,6 +87,12 @@ const result = await copy(); // Either<Error, void>
   rejects with the original error. If several throw, the defect of `use` wins;
   after that, parallel combinators keep the first by argument order and
   sequential ones the innermost, as nesting does.
+- **Any depth.** Brackets nested through `ap`, `flatMap`, `map`, `mapError`
+  or `orElse`, even hundreds of thousands deep, keep the stack flat: past a
+  fixed depth, the next one starts on a fresh microtask. For many resources,
+  prefer `traverseArray` and `traverseSeqArray` over
+  `RA.traverse(B.ApplicativePar)`: they make one flat group, where fp-ts nests
+  one per element and copies the array at each, which is quadratic.
 
 # Documentation
 

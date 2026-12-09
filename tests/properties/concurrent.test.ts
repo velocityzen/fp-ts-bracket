@@ -4,7 +4,7 @@ import type { TestCase } from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import * as E from "fp-ts/lib/Either";
 import type * as TE from "fp-ts/lib/TaskEither";
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import * as B from "../../lib/Bracket";
 import {
   build,
@@ -29,6 +29,8 @@ import {
   sorted,
   type UseSpec,
   withoutExits,
+  stacks,
+  useStackLimit,
 } from "./support";
 
 // MM-1161: one TaskEither, run several times at once, as a state machine
@@ -363,43 +365,47 @@ function expectRun(
   expect(orderingViolations(root, log)).toStrictEqual([]);
 }
 
-test("concurrent runs of one TaskEither keep to themselves", () =>
-  hegel.testAsync(async (tc) => {
-    const chaos = drawChaos(tc);
-    // a group at the root, where runs have the most state to keep apart
-    const parts = tc.draw(
-      gs.arrays(plans(chaos, { maxDepth: 3, maxLeaves: 4 }), {
-        minSize: 1,
-        maxSize: 4,
-      }),
-      "parts",
-    );
-    const root = label(
-      tc.draw(gs.booleans(), "parallel")
-        ? { kind: "par", via: "sequenceArray", children: parts }
-        : { kind: "seq", via: "sequenceSeqArray", children: parts },
-    );
-    const use = tc.draw(anyUses, "use");
+describe.each(stacks)("nested brackets run $name", ({ limit }) => {
+  useStackLimit(limit);
 
-    const world = new Controlled();
-    const state: State = {
-      world,
-      task: build(world, root)(world.use(use)),
-      settled: [],
-      started: 0,
-    };
-    await start(state);
-    await start(state);
+  test("concurrent runs of one TaskEither keep to themselves", () =>
+    hegel.testAsync(async (tc) => {
+      const chaos = drawChaos(tc);
+      // a group at the root, where runs have the most state to keep apart
+      const parts = tc.draw(
+        gs.arrays(plans(chaos, { maxDepth: 3, maxLeaves: 4 }), {
+          minSize: 1,
+          maxSize: 4,
+        }),
+        "parts",
+      );
+      const root = label(
+        tc.draw(gs.booleans(), "parallel")
+          ? { kind: "par", via: "sequenceArray", children: parts }
+          : { kind: "seq", via: "sequenceSeqArray", children: parts },
+      );
+      const use = tc.draw(anyUses, "use");
 
-    await hegel.stateful.runAsync(tc, machine, state);
-    await drain(state);
+      const world = new Controlled();
+      const state: State = {
+        world,
+        task: build(world, root)(world.use(use)),
+        settled: [],
+        started: 0,
+      };
+      await start(state);
+      await start(state);
 
-    expect(world.violations).toStrictEqual([]);
-    expect([...world.open.keys()]).toStrictEqual([]);
-    expect(world.released).toBe(world.acquired);
+      await hegel.stateful.runAsync(tc, machine, state);
+      await drain(state);
 
-    // however the machine interleaved them, each run did what the model says
-    state.settled.forEach((settled, run) => {
-      expectRun(root, interpret(root, use, run), settled, world.logs[run]);
-    });
-  }));
+      expect(world.violations).toStrictEqual([]);
+      expect([...world.open.keys()]).toStrictEqual([]);
+      expect(world.released).toBe(world.acquired);
+
+      // however the machine interleaved them, each run did what the model says
+      state.settled.forEach((settled, run) => {
+        expectRun(root, interpret(root, use, run), settled, world.logs[run]);
+      });
+    }));
+});

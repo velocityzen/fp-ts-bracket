@@ -40,6 +40,7 @@ import {
   tap as tap_,
 } from "./internal.js";
 import { dual } from "./internalGenerics.js";
+import { enter } from "./internalStack.js";
 
 /**
  * @category type lambdas
@@ -199,6 +200,16 @@ const attempt = <A>(f: () => Promise<A>): Promise<A> => {
 };
 
 /**
+ * A task that runs `f` through `enter`. Combinators return one instead of
+ * running what is inside them right away, so that building a bracket takes
+ * no stack however deeply it nests, and running it takes a bounded amount.
+ */
+const later =
+  <A>(f: () => Promise<A>): (() => Promise<A>) =>
+  () =>
+    enter(f);
+
+/**
  * Builds a Bracket from an acquisition and a disposal.
  *
  * Like `TE.bracket`, it disposes the resource once `use` settles, and a
@@ -320,7 +331,7 @@ export const Pointed: Pointed2<URI> = {
   URI: URI,
   // calls use when the TaskEither runs, like every other bracket, so each
   // run calls it again and a throw becomes a rejection
-  of: (x) => (use) => () => attempt(() => use(x)()),
+  of: (x) => (use) => later(() => use(x)()),
 };
 
 /**
@@ -407,7 +418,7 @@ export const FromEither: FromEither2<URI> = {
  */
 export const Functor: Functor2<URI> = {
   URI: URI,
-  map: (fa, f) => (use) => fa((a) => use(f(a))),
+  map: (fa, f) => (use) => later(() => fa((a) => later(() => use(f(a))()))()),
 };
 
 /**
@@ -514,7 +525,8 @@ const apSWith = (F: Apply2<URI>): ApS => {
  */
 export const ApplySeq: Apply2<URI> = {
   ...Functor,
-  ap: (fab, fa) => (use) => fab((ab) => fa((a) => use(ab(a)))),
+  ap: (fab, fa) => (use) =>
+    later(() => fab((ab) => fa((a) => later(() => use(ab(a))())))()),
 };
 
 /**
@@ -610,7 +622,7 @@ const allPar =
   () => {
     const count = brackets.length;
     if (count === 0) {
-      return attempt(() => use([])());
+      return enter(() => use([])());
     }
 
     const resources = new Array<A>(count);
@@ -635,13 +647,13 @@ const allPar =
     };
 
     const runs = brackets.map((bracket, i) =>
-      attempt(() =>
+      enter(() =>
         bracket((resource) => () => {
           resources[i] = resource;
           acquired[i] = true;
           waiting -= 1;
           if (waiting === 0) {
-            attempt(() => use(resources)()).then(open, fail);
+            enter(() => use(resources)()).then(open, fail);
           }
           return gate;
         })(),
@@ -777,7 +789,7 @@ export const sequenceS: SequenceS = /*#__PURE__*/ sequenceS_(
  */
 export const Chain: Chain2<URI> = {
   ...ApplySeq,
-  chain: (fa, f) => (use) => fa((a) => f(a)(use)),
+  chain: (fa, f) => (use) => later(() => fa((a) => f(a)(use))()),
 };
 
 /**
@@ -942,13 +954,17 @@ export const mapError =
     // use's own Either, handed back as it was so that brackets around this
     // one can tell it apart from their own errors
     let used: E.Either<G, T> | undefined;
-    return widen<E | UseError<G>, A>(fa)(
-      (a) => () =>
-        use(a)().then((result) => {
-          used = result;
-          return E.isLeft(result) ? E.left(new UseError(result.left)) : result;
-        }),
-    )().then((result) =>
+    return enter(() =>
+      widen<E | UseError<G>, A>(fa)(
+        (a) => () =>
+          enter(() => use(a)()).then((result) => {
+            used = result;
+            return E.isLeft(result)
+              ? E.left(new UseError(result.left))
+              : result;
+          }),
+      )(),
+    ).then((result) =>
       E.isRight(result)
         ? result
         : result.left instanceof UseError
@@ -993,10 +1009,12 @@ export const orElse =
   <T>(use: (a: A) => TE.TaskEither<E1 | E2, T>): TE.TaskEither<E1 | E2, T> =>
   () => {
     let used = false;
-    return widen<E1 | E2, A>(fa)((a) => {
-      used = true;
-      return use(a);
-    })().then((result) =>
+    return enter(() =>
+      widen<E1 | E2, A>(fa)((a) => {
+        used = true;
+        return later(() => use(a)());
+      })(),
+    ).then((result) =>
       E.isRight(result) || used
         ? result
         : widen<E1 | E2, A>(onLeft(result.left as E1))(use)(),
@@ -1083,8 +1101,8 @@ const allSeq =
 
     const step = (i: number): Promise<E.Either<E, T>> =>
       i === count
-        ? attempt(() => use(resources)())
-        : attempt(() =>
+        ? enter(() => use(resources)())
+        : enter(() =>
             brackets[i]((resource) => () => {
               resources[i] = resource;
               return Promise.resolve(i + 1).then(step);

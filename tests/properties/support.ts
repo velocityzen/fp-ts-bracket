@@ -3,7 +3,9 @@ import * as gs from "@hegeldev/hegel/generators";
 import * as E from "fp-ts/lib/Either";
 import * as TE from "fp-ts/lib/TaskEither";
 import { inspect } from "node:util";
+import { afterAll, beforeAll } from "vitest";
 import * as B from "../../lib/Bracket";
+import { stack } from "../../lib/internalStack";
 
 /**
  * Shared generators and a recording world for the property tests.
@@ -501,3 +503,24 @@ export const exitKinds = (log: ReadonlyArray<string>): Array<string> =>
     const [, name, kind] = line.split(" ");
     return `exit ${name} ${kind === "right" ? "right" : "failed"}`;
   });
+
+/**
+ * The two ways nested brackets run: on one stack, as shallow ones do, or
+ * each on a fresh microtask, as past the stack limit (MM-1178). Every
+ * property must hold either way.
+ */
+export const stacks = [
+  { name: "on one stack", limit: stack.limit },
+  { name: "each on a fresh stack", limit: 1 },
+];
+
+/** Sets the stack limit for the tests of the enclosing describe. */
+export const useStackLimit = (limit: number) => {
+  const saved = stack.limit;
+  beforeAll(() => {
+    stack.limit = limit;
+  });
+  afterAll(() => {
+    stack.limit = saved;
+  });
+};

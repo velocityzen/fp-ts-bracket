@@ -15,6 +15,8 @@ import {
   type UseSpec,
   anyUses,
   World,
+  stacks,
+  useStackLimit,
 } from "./support";
 
 // MM-1158: the type-class laws, over brackets that may fail or throw. Two
@@ -60,166 +62,170 @@ const fn =
 const f = fn("f");
 const g = fn("g");
 
-describe.each(modes)("$name laws", ({ A }) => {
-  test("Functor identity", () =>
-    hegel.testAsync(async (tc) => {
-      const d = draw(tc);
-      const a = d.leaf("a");
-      const use = d.use();
+describe.each(stacks)("nested brackets run $name", ({ limit }) => {
+  useStackLimit(limit);
 
-      await expectSame(
-        (w) => A.map(w.leaf("a", a), identity),
-        (w) => w.leaf("a", a),
-        use,
-      );
-    }));
+  describe.each(modes)("$name laws", ({ A }) => {
+    test("Functor identity", () =>
+      hegel.testAsync(async (tc) => {
+        const d = draw(tc);
+        const a = d.leaf("a");
+        const use = d.use();
 
-  test("Functor composition", () =>
-    hegel.testAsync(async (tc) => {
-      const d = draw(tc);
-      const a = d.leaf("a");
-      const use = d.use();
+        await expectSame(
+          (w) => A.map(w.leaf("a", a), identity),
+          (w) => w.leaf("a", a),
+          use,
+        );
+      }));
 
-      await expectSame(
-        (w) => A.map(w.leaf("a", a), (x) => f(g(x))),
-        (w) => A.map(A.map(w.leaf("a", a), g), f),
-        use,
-      );
-    }));
+    test("Functor composition", () =>
+      hegel.testAsync(async (tc) => {
+        const d = draw(tc);
+        const a = d.leaf("a");
+        const use = d.use();
 
-  test("Apply associativity", () =>
-    hegel.testAsync(async (tc) => {
-      const d = draw(tc);
-      const [bc, ab, a] = [d.leaf("bc"), d.leaf("ab"), d.leaf("a")];
-      const use = d.use();
-      const fbc = (w: World) => A.map(w.leaf("bc", bc), fn);
-      const fab = (w: World) => A.map(w.leaf("ab", ab), fn);
-      const fa = (w: World) => w.leaf("a", a);
+        await expectSame(
+          (w) => A.map(w.leaf("a", a), (x) => f(g(x))),
+          (w) => A.map(A.map(w.leaf("a", a), g), f),
+          use,
+        );
+      }));
 
-      await expectSame(
-        (w) =>
-          A.ap(
+    test("Apply associativity", () =>
+      hegel.testAsync(async (tc) => {
+        const d = draw(tc);
+        const [bc, ab, a] = [d.leaf("bc"), d.leaf("ab"), d.leaf("a")];
+        const use = d.use();
+        const fbc = (w: World) => A.map(w.leaf("bc", bc), fn);
+        const fab = (w: World) => A.map(w.leaf("ab", ab), fn);
+        const fa = (w: World) => w.leaf("a", a);
+
+        await expectSame(
+          (w) =>
             A.ap(
-              A.map(
-                fbc(w),
-                (h) => (k: (x: string) => string) => (x: string) => h(k(x)),
+              A.ap(
+                A.map(
+                  fbc(w),
+                  (h) => (k: (x: string) => string) => (x: string) => h(k(x)),
+                ),
+                fab(w),
               ),
-              fab(w),
+              fa(w),
             ),
-            fa(w),
-          ),
-        (w) => A.ap(fbc(w), A.ap(fab(w), fa(w))),
-        use,
-      );
-    }));
+          (w) => A.ap(fbc(w), A.ap(fab(w), fa(w))),
+          use,
+        );
+      }));
 
-  test("Applicative identity", () =>
-    hegel.testAsync(async (tc) => {
-      const d = draw(tc);
-      const a = d.leaf("a");
-      const use = d.use();
+    test("Applicative identity", () =>
+      hegel.testAsync(async (tc) => {
+        const d = draw(tc);
+        const a = d.leaf("a");
+        const use = d.use();
 
-      await expectSame(
-        (w) =>
-          A.ap(A.of<string, (x: string) => string>(identity), w.leaf("a", a)),
-        (w) => w.leaf("a", a),
-        use,
-      );
-    }));
+        await expectSame(
+          (w) =>
+            A.ap(A.of<string, (x: string) => string>(identity), w.leaf("a", a)),
+          (w) => w.leaf("a", a),
+          use,
+        );
+      }));
 
-  test("Applicative homomorphism", () =>
-    hegel.testAsync(async (tc) => {
-      const d = draw(tc);
-      const x = tc.draw(gs.sampledFrom(["x", "y"]), "x");
-      const use = d.use();
+    test("Applicative homomorphism", () =>
+      hegel.testAsync(async (tc) => {
+        const d = draw(tc);
+        const x = tc.draw(gs.sampledFrom(["x", "y"]), "x");
+        const use = d.use();
 
-      await expectSame(
-        () => A.ap(A.of<string, (x: string) => string>(f), A.of(x)),
-        () => A.of(f(x)),
-        use,
-      );
-    }));
+        await expectSame(
+          () => A.ap(A.of<string, (x: string) => string>(f), A.of(x)),
+          () => A.of(f(x)),
+          use,
+        );
+      }));
 
-  test("Applicative interchange", () =>
-    hegel.testAsync(async (tc) => {
-      const d = draw(tc);
-      const u = d.leaf("u");
-      const y = tc.draw(gs.sampledFrom(["x", "y"]), "y");
-      const use = d.use();
-      const fu = (w: World) => A.map(w.leaf("u", u), fn);
+    test("Applicative interchange", () =>
+      hegel.testAsync(async (tc) => {
+        const d = draw(tc);
+        const u = d.leaf("u");
+        const y = tc.draw(gs.sampledFrom(["x", "y"]), "y");
+        const use = d.use();
+        const fu = (w: World) => A.map(w.leaf("u", u), fn);
 
-      await expectSame(
-        (w) => A.ap(fu(w), A.of(y)),
-        (w) =>
-          A.ap(
-            A.of<string, (h: (x: string) => string) => string>((h) => h(y)),
-            fu(w),
-          ),
-        use,
-      );
-    }));
-});
+        await expectSame(
+          (w) => A.ap(fu(w), A.of(y)),
+          (w) =>
+            A.ap(
+              A.of<string, (h: (x: string) => string) => string>((h) => h(y)),
+              fu(w),
+            ),
+          use,
+        );
+      }));
+  });
 
-describe("Monad laws", () => {
-  const M = B.Monad;
+  describe("Monad laws", () => {
+    const M = B.Monad;
 
-  test("left identity", () =>
-    hegel.testAsync(async (tc) => {
-      const d = draw(tc);
-      const k = d.leaf("k");
-      const use = d.use();
-      const kleisli = (w: World) => (x: string) => w.leaf(`k(${x})`, k);
+    test("left identity", () =>
+      hegel.testAsync(async (tc) => {
+        const d = draw(tc);
+        const k = d.leaf("k");
+        const use = d.use();
+        const kleisli = (w: World) => (x: string) => w.leaf(`k(${x})`, k);
 
-      await expectSame(
-        (w) => M.chain(M.of("a"), kleisli(w)),
-        (w) => kleisli(w)("a"),
-        use,
-      );
-    }));
+        await expectSame(
+          (w) => M.chain(M.of("a"), kleisli(w)),
+          (w) => kleisli(w)("a"),
+          use,
+        );
+      }));
 
-  test("right identity", () =>
-    hegel.testAsync(async (tc) => {
-      const d = draw(tc);
-      const a = d.leaf("a");
-      const use = d.use();
+    test("right identity", () =>
+      hegel.testAsync(async (tc) => {
+        const d = draw(tc);
+        const a = d.leaf("a");
+        const use = d.use();
 
-      await expectSame(
-        (w) => M.chain(w.leaf("a", a), (x) => M.of(x)),
-        (w) => w.leaf("a", a),
-        use,
-      );
-    }));
+        await expectSame(
+          (w) => M.chain(w.leaf("a", a), (x) => M.of(x)),
+          (w) => w.leaf("a", a),
+          use,
+        );
+      }));
 
-  test("associativity", () =>
-    hegel.testAsync(async (tc) => {
-      const d = draw(tc);
-      const [a, k, h] = [d.leaf("a"), d.leaf("k"), d.leaf("h")];
-      const use = d.use();
-      const fk = (w: World) => (x: string) => w.leaf(`k(${x})`, k);
-      const fh = (w: World) => (x: string) => w.leaf(`h(${x})`, h);
+    test("associativity", () =>
+      hegel.testAsync(async (tc) => {
+        const d = draw(tc);
+        const [a, k, h] = [d.leaf("a"), d.leaf("k"), d.leaf("h")];
+        const use = d.use();
+        const fk = (w: World) => (x: string) => w.leaf(`k(${x})`, k);
+        const fh = (w: World) => (x: string) => w.leaf(`h(${x})`, h);
 
-      await expectSame(
-        (w) => M.chain(M.chain(w.leaf("a", a), fk(w)), fh(w)),
-        (w) => M.chain(w.leaf("a", a), (x) => M.chain(fk(w)(x), fh(w))),
-        use,
-      );
-    }));
+        await expectSame(
+          (w) => M.chain(M.chain(w.leaf("a", a), fk(w)), fh(w)),
+          (w) => M.chain(w.leaf("a", a), (x) => M.chain(fk(w)(x), fh(w))),
+          use,
+        );
+      }));
 
-  test("flatMap agrees with ap in sequence", () =>
-    hegel.testAsync(async (tc) => {
-      const d = draw(tc);
-      const [ab, a] = [d.leaf("ab"), d.leaf("a")];
-      const use = d.use();
-      const fab = (w: World) => B.Functor.map(w.leaf("ab", ab), fn);
+    test("flatMap agrees with ap in sequence", () =>
+      hegel.testAsync(async (tc) => {
+        const d = draw(tc);
+        const [ab, a] = [d.leaf("ab"), d.leaf("a")];
+        const use = d.use();
+        const fab = (w: World) => B.Functor.map(w.leaf("ab", ab), fn);
 
-      await expectSame(
-        (w) => B.ApplySeq.ap(fab(w), w.leaf("a", a)),
-        (w) =>
-          pipe(
-            fab(w),
-            B.flatMap((h) => B.Functor.map(w.leaf("a", a), h)),
-          ),
-        use,
-      );
-    }));
+        await expectSame(
+          (w) => B.ApplySeq.ap(fab(w), w.leaf("a", a)),
+          (w) =>
+            pipe(
+              fab(w),
+              B.flatMap((h) => B.Functor.map(w.leaf("a", a), h)),
+            ),
+          use,
+        );
+      }));
+  });
 });
