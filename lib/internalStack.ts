@@ -21,21 +21,27 @@ export const stack = { limit: 128 };
 let depth = 0;
 
 /**
- * Calls `f`, which builds and runs a task, turning a synchronous throw into a
- * rejected promise. Deep inside other calls, it calls `f` on a fresh
- * microtask instead, where the stack is empty again.
+ * Calls `f(x)` and runs the task it returns: `f` is a bracket and `x` the
+ * `use` to give it, or `f` is a `use` and `x` the resources. A synchronous
+ * throw from either step becomes a rejected promise. Deep inside other
+ * calls, it does it on a fresh microtask instead, where the stack is empty
+ * again. Taking `f` and `x` apart, rather than a closure over both, saves
+ * an allocation on every call.
  *
  * @internal
  */
-export const enter = <A>(f: () => Promise<A>): Promise<A> => {
+export const enter = <X, A>(
+  f: (x: X) => () => Promise<A>,
+  x: X,
+): Promise<A> => {
   if (depth >= stack.limit) {
     // microtasks only run once the stack has unwound, so depth is 0 there
-    return Promise.resolve().then(() => enter(f));
+    return Promise.resolve().then(() => enter(f, x));
   }
 
   depth += 1;
   try {
-    return f();
+    return f(x)();
   } catch (error) {
     // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- passes a thrown value through
     return Promise.reject(error);
