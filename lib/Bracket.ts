@@ -1,42 +1,36 @@
 /**
- * The Bracket module provides provides a monadic interface over TE.bracket.
+ * Resources that are acquired, used and then released, whatever happens: a
+ * Functor, Monad and Apply over them, run in parallel or in sequence.
  *
  * @since 1.0.0
  */
-/* eslint-disable  @typescript-eslint/no-explicit-any */
-
-import { Applicative2 } from "fp-ts/lib/Applicative";
+import { Applicative2 } from "fp-ts/lib/Applicative.js";
 import {
   Apply2,
-  apFirst as apFirst_,
   apS as apS_,
-  apSecond as apSecond_,
   sequenceS as sequenceS_,
   sequenceT as sequenceT_,
-} from "fp-ts/lib/Apply";
-import { Chain2, bind as bind_ } from "fp-ts/lib/Chain";
-import * as E from "fp-ts/lib/Either";
-import { FromEither2 } from "fp-ts/lib/FromEither";
-import { FromIO2 } from "fp-ts/lib/FromIO";
-import { FromTask2 } from "fp-ts/lib/FromTask";
-import { pipe } from "fp-ts/lib/function";
+} from "fp-ts/lib/Apply.js";
+import { Chain2, bind as bind_ } from "fp-ts/lib/Chain.js";
+import * as E from "fp-ts/lib/Either.js";
+import { FromEither2 } from "fp-ts/lib/FromEither.js";
+import { FromIO2 } from "fp-ts/lib/FromIO.js";
+import { FromTask2 } from "fp-ts/lib/FromTask.js";
 import {
   Functor2,
   bindTo as bindTo_,
   flap as flap_,
   let as let_,
-} from "fp-ts/lib/Functor";
-import { IO } from "fp-ts/lib/IO";
-import { Monad2 } from "fp-ts/lib/Monad";
-import { MonadIO2 } from "fp-ts/lib/MonadIO";
-import { MonadTask2 } from "fp-ts/lib/MonadTask";
-import { NaturalTransformation22 } from "fp-ts/lib/NaturalTransformation";
-import * as O from "fp-ts/lib/Option";
-import { Pointed2 } from "fp-ts/lib/Pointed";
-import * as RA from "fp-ts/lib/ReadonlyArray";
-import * as RNEA from "fp-ts/lib/ReadonlyNonEmptyArray";
-import * as T from "fp-ts/lib/Task";
-import * as TE from "fp-ts/lib/TaskEither";
+} from "fp-ts/lib/Functor.js";
+import { IO } from "fp-ts/lib/IO.js";
+import { Monad2 } from "fp-ts/lib/Monad.js";
+import { MonadIO2 } from "fp-ts/lib/MonadIO.js";
+import { MonadTask2 } from "fp-ts/lib/MonadTask.js";
+import { NaturalTransformation22 } from "fp-ts/lib/NaturalTransformation.js";
+import { Pointed2 } from "fp-ts/lib/Pointed.js";
+import * as RNEA from "fp-ts/lib/ReadonlyNonEmptyArray.js";
+import * as T from "fp-ts/lib/Task.js";
+import * as TE from "fp-ts/lib/TaskEither.js";
 import {
   asUnit as asUnit_,
   as as as_,
@@ -44,8 +38,9 @@ import {
   tapIO as tapIO_,
   tapTask as tapTask_,
   tap as tap_,
-} from "./internal";
-import { dual } from "./internalGenreics";
+} from "./internal.js";
+import { dual } from "./internalGenerics.js";
+import { enter } from "./internalStack.js";
 
 /**
  * @category type lambdas
@@ -66,46 +61,269 @@ declare module "fp-ts/HKT" {
 }
 
 /**
- * @category model
- * @since 1.0.0
- */
-export type Bracket<E, R> = <T>(
-  use: (resource: R) => TE.TaskEither<E, T>,
-) => TE.TaskEither<E, T>;
-
-/**
- * Utility type for extraction Resource type from Bracket
+ * A resource of type `R` whose acquisition or disposal can fail with `E`.
+ * Give it a `use` function and it returns a TaskEither that acquires the
+ * resource, runs `use` with it and disposes it.
+ *
+ * `E` is invariant: it types both what `use` may fail with and what the
+ * result fails with, so TypeScript checks it in both directions. The
+ * combinators join error types for you (`flatMap`, `ap`, `sequenceT` and the
+ * rest return `Bracket<E1 | E2, …>`), and `use` lets the function add its own.
  *
  * @category model
  * @since 1.0.0
  */
-export type ResourceOf<B extends Bracket<any, any> | Bracket<never, any>> =
-  B extends Bracket<any, infer R>
-    ? R
-    : B extends Bracket<never, infer R>
-      ? R
-      : never;
+export interface Bracket<E, R> {
+  <T>(use: (resource: R) => TE.TaskEither<E, T>): TE.TaskEither<E, T>;
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any -- `any` stands for every resource type */
 
 /**
- * @category instances
+ * A supertype of every Bracket. It is structural rather than
+ * `Bracket<any, any>` because `any` isn't assignable to `never`, and because
+ * a Bracket-typed constraint would make `of` inside the argument infer `any`.
+ */
+type AnyBracket = (
+  use: (resource: any) => TE.TaskEither<never, never>,
+) => TE.TaskEither<unknown, unknown>;
+
+/**
+ * The resource type of a Bracket.
+ *
+ * @category model
  * @since 1.0.0
  */
-export const Bracket =
-  <E, R>(
-    acquire: TE.TaskEither<E, R>,
-    dispose: (resource: R) => TE.TaskEither<E, void>,
-  ): Bracket<E, R> =>
-  (use) =>
-    TE.bracket(acquire, use, dispose);
+export type ResourceOf<B extends AnyBracket> = B extends (
+  use: (resource: infer R) => any,
+) => any
+  ? R
+  : never;
 
 /**
+ * The error type of a Bracket: what acquiring or disposing it can fail with.
+ *
+ * @category model
+ * @since 0.4.0
+ */
+export type ErrorOf<B extends AnyBracket> = B extends (
+  use: any,
+) => TE.TaskEither<never, any>
+  ? never
+  : B extends (use: any) => TE.TaskEither<infer E, any>
+    ? E
+    : never;
+
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
+/**
+ * `use` threw, or its promise rejected, with `defect`.
+ *
+ * @category model
+ * @since 0.4.0
+ */
+export interface Defect {
+  readonly _tag: "Defect";
+  readonly defect: unknown;
+}
+
+/**
+ * How `use` ended, as a `BracketExit` release sees it: the Either it returned,
+ * or a `Defect` if it threw or its promise rejected.
+ *
+ * A release sees a Right only when `use` returned one and nothing acquired
+ * inside the resource failed. For brackets combined in sequence, a failure of
+ * a later resource is what the earlier ones see. In parallel, if `use` never
+ * ran because another acquisition failed, a release sees that failure, or a
+ * release that failed because of it; which one, when several fail, depends
+ * on timing and on how the brackets nest. So the error of a Left is not
+ * always the bracket's own, and it is typed `unknown`.
+ *
+ * @category model
+ * @since 0.4.0
+ */
+export type Exit<E = unknown> = E.Either<E, unknown> | Defect;
+
+/**
+ * Treats a bracket that fails with `E1` as one that fails with `E1 | E2`.
+ *
+ * Every bracket this module builds hands the errors of `use` through
+ * untouched, so widening is safe even though the type is invariant.
+ */
+const widen = <E, A>(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any error type
+  bracket: Bracket<any, A>,
+) => bracket as Bracket<E, A>;
+
+/**
+ * Rejects with what was thrown, unchanged, whether it is an Error or not.
+ */
+const rejectWith = <A>(reason: unknown): Promise<A> =>
+  // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- passes a thrown value through
+  Promise.reject(reason);
+
+/** An error from `use`, wrapped so that it can pass a bracket untouched. */
+class UseError<E> {
+  constructor(readonly error: E) {}
+}
+
+/**
+ * What the acquired brackets of a parallel group get back from `use` when it
+ * never ran, because another acquisition failed, or when it threw: how the
+ * group ended, for their releases to see. It is passed as a Right, so that
+ * each bracket still reports its own release errors and nothing else.
+ */
+class Abort {
+  constructor(readonly exit: Exit) {}
+}
+
+/** How the result a bracket got back from `use` reads as an exit. */
+const exitOf = (result: E.Either<unknown, unknown>): Exit =>
+  E.isRight(result)
+    ? result.right instanceof Abort
+      ? result.right.exit
+      : result
+    : result.left instanceof UseError
+      ? exitOf(E.left(result.left.error))
+      : result;
+
+/**
+ * Calls `f`, turning a synchronous throw into a rejected promise. `f` builds
+ * and runs a task, so a throw from either step is caught.
+ */
+const attempt = <A>(f: () => Promise<A>): Promise<A> => {
+  try {
+    return f();
+  } catch (error) {
+    return rejectWith(error);
+  }
+};
+
+/**
+ * A bracket with nothing to release, which hands what it acquired to `use`.
+ * It behaves like one whose release does nothing, without running one.
+ */
+const acquireOnly =
+  <E, R>(acquire: TE.TaskEither<E, R>): Bracket<E, R> =>
+  (use) =>
+  () =>
+    attempt(acquire).then((acquired) =>
+      E.isLeft(acquired) ? acquired : use(acquired.right)(),
+    );
+
+/**
+ * Builds a Bracket from an acquisition and a disposal.
+ *
+ * Like `TE.bracket`, it disposes the resource once `use` settles, and a
+ * failed disposal replaces the result of `use`. Unlike `TE.bracket`, it
+ * also disposes when `use` throws or its promise rejects, and then rejects
+ * with the original error.
+ *
+ * @example
+ * import { Bracket as B } from 'fp-ts-bracket'
+ * import * as E from 'fp-ts/Either'
+ * import * as TE from 'fp-ts/TaskEither'
+ *
+ * const log: Array<string> = []
+ * const connection = (name: string) =>
+ *   B.Bracket(
+ *     TE.fromIO(() => {
+ *       log.push(`open ${name}`)
+ *       return name
+ *     }),
+ *     (c) =>
+ *       TE.fromIO(() => {
+ *         log.push(`close ${c}`)
+ *       }),
+ *   )
+ *
+ * const shout = B.use((c: string) => TE.right(c.toUpperCase()))
+ *
+ * void shout(connection('db'))().then((result) => {
+ *   assert.deepStrictEqual(result, E.right('DB'))
+ *   assert.deepStrictEqual(log, ['open db', 'close db'])
+ * })
+ *
+ * @category constructors
+ * @since 1.0.0
+ */
+export const Bracket = <E, R>(
+  acquire: TE.TaskEither<E, R>,
+  dispose: (resource: R) => TE.TaskEither<E, void>,
+): Bracket<E, R> => BracketExit(acquire, (resource) => dispose(resource));
+
+/**
+ * Builds a Bracket whose release sees how `use` ended: with the Either it
+ * returned, or a `Defect` if it threw or its promise rejected. That lets a
+ * transaction commit or roll back, and a release that fails after `use`
+ * failed return a Right to keep the error of `use`.
+ *
+ * Otherwise it behaves like `Bracket`: a failed release replaces the result
+ * of `use`, and after a defect the TaskEither rejects with the original
+ * error.
+ *
+ * @example
+ * import { Bracket as B } from 'fp-ts-bracket'
+ * import * as E from 'fp-ts/Either'
+ * import * as TE from 'fp-ts/TaskEither'
+ *
+ * const log: Array<string> = []
+ * const transaction = B.BracketExit<string, string>(TE.right('tx'), (tx, exit) =>
+ *   TE.fromIO(() => {
+ *     log.push(exit._tag === 'Right' ? `commit ${tx}` : `rollback ${tx}`)
+ *   }),
+ * )
+ *
+ * void transaction(() => TE.left('constraint violated'))().then((result) => {
+ *   assert.deepStrictEqual(result, E.left('constraint violated'))
+ *   assert.deepStrictEqual(log, ['rollback tx'])
+ * })
+ *
+ * @category constructors
+ * @since 0.4.0
+ */
+export const BracketExit =
+  <E, R>(
+    acquire: TE.TaskEither<E, R>,
+    release: (resource: R, exit: Exit) => TE.TaskEither<E, void>,
+  ): Bracket<E, R> =>
+  <T>(use: (resource: R) => TE.TaskEither<E, T>): TE.TaskEither<E, T> =>
+  () =>
+    attempt(acquire).then((acquired) => {
+      if (E.isLeft(acquired)) {
+        return acquired;
+      }
+
+      const resource = acquired.right;
+
+      return attempt(() => use(resource)()).then(
+        (result) =>
+          attempt(() => release(resource, exitOf(result))()).then((released) =>
+            E.isLeft(released) ? released : result,
+          ),
+        (error: unknown) => {
+          const rethrow = () => rejectWith<E.Either<E, T>>(error);
+          const exit: Defect = { _tag: "Defect", defect: error };
+          return attempt(() => release(resource, exit)()).then(
+            rethrow,
+            rethrow,
+          );
+        },
+      );
+    });
+
+/**
+ * Runs a function with the resource and returns a TaskEither that acquires
+ * it, calls the function and releases it. The function may fail with its own
+ * error type, which joins the bracket's.
+ *
  * @category utils
  * @since 1.0.0
  */
 export const use =
-  <E, R, T>(use: (r: R) => TE.TaskEither<E, T>) =>
-  (bracket: Bracket<E, R>) =>
-    bracket(use);
+  <R, E2, T>(f: (resource: R) => TE.TaskEither<E2, T>) =>
+  <E1>(bracket: Bracket<E1, R>): TE.TaskEither<E1 | E2, T> =>
+    widen<E1 | E2, R>(bracket)(f);
 
 /**
  * @category instances
@@ -113,7 +331,9 @@ export const use =
  */
 export const Pointed: Pointed2<URI> = {
   URI: URI,
-  of: (x) => (use) => use(x),
+  // calls use when the TaskEither runs, like every other bracket, so each
+  // run calls it again and a throw becomes a rejection
+  of: (x) => (use) => () => enter(use, x),
 };
 
 /**
@@ -134,7 +354,7 @@ export const noDispose = <E>(): TE.TaskEither<E, undefined> =>
  * @since 1.0.0
  */
 export const fromIO = <E, R>(fa: IO<R>): Bracket<E, R> =>
-  Bracket<E, R>(TE.fromIO(fa), noDispose);
+  acquireOnly<E, R>(TE.fromIO(fa));
 
 /**
  * @category instances
@@ -149,8 +369,8 @@ export const FromIO: FromIO2<URI> = {
  * @category conversions
  * @since 1.0.0
  */
-export const fromTask = <E, R>(fa: T.Task<R>) =>
-  Bracket<E, R>(TE.fromTask(fa), noDispose);
+export const fromTask = <E, R>(fa: T.Task<R>): Bracket<E, R> =>
+  acquireOnly<E, R>(TE.fromTask(fa));
 
 /**
  * @category instances
@@ -168,7 +388,7 @@ export const FromTask: FromTask2<URI> = {
  */
 export const fromTaskEither: NaturalTransformation22<TE.URI, URI> = <E, R>(
   fa: TE.TaskEither<E, R>,
-) => Bracket<E, R>(fa, noDispose);
+) => acquireOnly<E, R>(fa);
 
 /**
  * alias for fromTaskEither
@@ -182,8 +402,8 @@ export const fromAcquire = fromTaskEither;
  * @category conversions
  * @since 1.0.0
  */
-export const fromEither = <E, R>(fa: E.Either<E, R>) =>
-  Bracket<E, R>(TE.fromEither(fa), noDispose);
+export const fromEither = <E, R>(fa: E.Either<E, R>): Bracket<E, R> =>
+  acquireOnly<E, R>(TE.fromEither(fa));
 
 /**
  * @category instances
@@ -200,7 +420,19 @@ export const FromEither: FromEither2<URI> = {
  */
 export const Functor: Functor2<URI> = {
   URI: URI,
-  map: (fa, f) => (use) => fa((a) => use(f(a))),
+  // Like ap and chain, map runs what it nests only when the task runs, and
+  // through enter, so that building a bracket takes no stack however deeply
+  // it nests, and running it a bounded amount. Its continuation returns a
+  // task too, rather than calling the next one right away.
+  map:
+    <E, A, B>(fa: Bracket<E, A>, f: (a: A) => B): Bracket<E, B> =>
+    <T>(use: (b: B) => TE.TaskEither<E, T>) => {
+      const next =
+        (a: A): TE.TaskEither<E, T> =>
+        () =>
+          enter(use, f(a));
+      return () => enter(fa, next);
+    },
 };
 
 /**
@@ -221,13 +453,13 @@ export const map =
 export const as: {
   <A>(a: A): <E, _>(self: Bracket<E, _>) => Bracket<E, A>;
   <E, A, _>(self: Bracket<E, _>, a: A): Bracket<E, A>;
-} = dual(2, as_(Functor));
+} = /*#__PURE__*/ dual(2, as_(Functor));
 
 /**
  * @category mapping
  * @since 1.0.0
  */
-export const flap = flap_(Functor);
+export const flap = /*#__PURE__*/ flap_(Functor);
 
 /**
  * Maps every value to the void constant value.
@@ -235,7 +467,67 @@ export const flap = flap_(Functor);
  * @category mapping
  * @since 1.0.0
  */
-export const asUnit = asUnit_(Functor);
+export const asUnit = /*#__PURE__*/ asUnit_(Functor);
+
+type ApFirst = <E2, B>(
+  second: Bracket<E2, B>,
+) => <E1, A>(first: Bracket<E1, A>) => Bracket<E1 | E2, A>;
+
+type ApSecond = <E2, B>(
+  second: Bracket<E2, B>,
+) => <E1, A>(first: Bracket<E1, A>) => Bracket<E1 | E2, B>;
+
+type ApS = <N extends string, A, E2, B>(
+  name: Exclude<N, keyof A>,
+  fb: Bracket<E2, B>,
+) => <E1>(
+  fa: Bracket<E1, A>,
+) => Bracket<
+  E1 | E2,
+  { readonly [K in keyof A | N]: K extends keyof A ? A[K] : B }
+>;
+
+type EnforceNonEmptyRecord<R> = keyof R extends never ? never : R;
+
+type ResourcesOf<T> = {
+  -readonly [K in keyof T]: T[K] extends AnyBracket ? ResourceOf<T[K]> : never;
+};
+
+type SequenceT = <T extends ReadonlyArray<AnyBracket>>(
+  ...t: T & { readonly 0: AnyBracket }
+) => Bracket<ErrorOf<T[number]>, ResourcesOf<T>>;
+
+type SequenceS = <NER extends Readonly<Record<string, AnyBracket>>>(
+  r: EnforceNonEmptyRecord<NER>,
+) => Bracket<ErrorOf<NER[keyof NER]>, ResourcesOf<NER>>;
+
+const apFirstWith =
+  (F: Apply2<URI>): ApFirst =>
+  <E2, B>(second: Bracket<E2, B>) =>
+  <E1, A>(first: Bracket<E1, A>) =>
+    F.ap(
+      F.map(widen<E1 | E2, A>(first), (a) => (_: B) => a),
+      widen<E1 | E2, B>(second),
+    );
+
+const apSecondWith =
+  (F: Apply2<URI>): ApSecond =>
+  <E2, B>(second: Bracket<E2, B>) =>
+  <E1, A>(first: Bracket<E1, A>) =>
+    F.ap(
+      F.map(widen<E1 | E2, A>(first), () => (b: B) => b),
+      widen<E1 | E2, B>(second),
+    );
+
+const apSWith = (F: Apply2<URI>): ApS => {
+  const apSF = apS_(F);
+  return <N extends string, A, E2, B>(
+      name: Exclude<N, keyof A>,
+      fb: Bracket<E2, B>,
+    ) =>
+    <E1>(fa: Bracket<E1, A>) =>
+      apSF(name, widen<E1 | E2, B>(fb))(widen<E1 | E2, A>(fa));
+};
 
 // -------------------------------------------------------------------------------------
 // apply in sequence
@@ -247,7 +539,13 @@ export const asUnit = asUnit_(Functor);
  */
 export const ApplySeq: Apply2<URI> = {
   ...Functor,
-  ap: (fab, fa) => (use) => fab((ab) => fa((a) => use(ab(a)))),
+  ap:
+    <E, A, B>(fab: Bracket<E, (a: A) => B>, fa: Bracket<E, A>): Bracket<E, B> =>
+    <T>(use: (b: B) => TE.TaskEither<E, T>) => {
+      const next = (ab: (a: A) => B): TE.TaskEither<E, T> =>
+        fa((a) => () => enter(use, ab(a)));
+      return () => enter(fab, next);
+    },
 };
 
 /**
@@ -265,29 +563,174 @@ export const ApplicativeSeq: Applicative2<URI> = {
  * @category apply
  * @since 1.0.0
  */
-export const apFirstSeq = apFirst_(ApplySeq);
+export const apFirstSeq: ApFirst = /*#__PURE__*/ apFirstWith(ApplySeq);
 
 /**
  * @category apply
  * @since 1.0.0
  */
-export const apSecondSeq = apSecond_(ApplySeq);
+export const apSecondSeq: ApSecond = /*#__PURE__*/ apSecondWith(ApplySeq);
+
+/**
+ * Combines brackets into one whose resource is a tuple. It acquires them one
+ * after another, in argument order, and releases them in reverse.
+ *
+ * @example
+ * import { Bracket as B } from 'fp-ts-bracket'
+ * import * as E from 'fp-ts/Either'
+ * import * as TE from 'fp-ts/TaskEither'
+ *
+ * const log: Array<string> = []
+ * const resource = (name: string) =>
+ *   B.Bracket(
+ *     TE.fromIO(() => {
+ *       log.push(`acquire ${name}`)
+ *       return name
+ *     }),
+ *     () =>
+ *       TE.fromIO(() => {
+ *         log.push(`release ${name}`)
+ *       }),
+ *   )
+ *
+ * const both = B.sequenceTSeq(resource('a'), resource('b'))
+ *
+ * void both(([a, b]) => TE.right(a + b))().then((result) => {
+ *   assert.deepStrictEqual(result, E.right('ab'))
+ *   assert.deepStrictEqual(log, ['acquire a', 'acquire b', 'release b', 'release a'])
+ * })
+ *
+ * @category sequencing
+ * @since 1.0.0
+ */
+export const sequenceTSeq: SequenceT = /*#__PURE__*/ sequenceT_(
+  ApplySeq,
+) as unknown as SequenceT;
 
 /**
  * @category sequencing
  * @since 1.0.0
  */
-export const sequenceTSeq = sequenceT_(ApplySeq);
-
-/**
- * @category sequencing
- * @since 1.0.0
- */
-export const sequenceSSeq = sequenceS_(ApplySeq);
+export const sequenceSSeq: SequenceS = /*#__PURE__*/ sequenceS_(
+  ApplySeq,
+) as unknown as SequenceS;
 
 // -------------------------------------------------------------------------------------
 // apply in parallel
 // -------------------------------------------------------------------------------------
+
+/**
+ * Acquires every bracket at once and calls `use` once with all the resources,
+ * in input order, after every acquisition has succeeded.
+ *
+ * Each resource is released as soon as the outcome is known: the result of
+ * `use`, or the first acquisition to fail, in which case `use` never runs.
+ * The result is, in this order of precedence:
+ *
+ * 1. the defect of `use`, if it threw or rejected, as for a single bracket
+ * 2. the first defect, by input order, of an acquisition or a release
+ * 3. the first Left, by input order, of an acquisition or a release; the same
+ *    precedence the sequential version gets from nesting
+ * 4. the result of `use`
+ *
+ * Every resource is released whatever happens.
+ */
+const allPar =
+  <E, A>(brackets: ReadonlyArray<Bracket<E, A>>): Bracket<E, Array<A>> =>
+  <T>(use: (resources: Array<A>) => TE.TaskEither<E, T>): TE.TaskEither<E, T> =>
+  () => {
+    const count = brackets.length;
+    if (count === 0) {
+      return enter(use, []);
+    }
+
+    const resources = new Array<A>(count);
+    const acquired = new Array<boolean>(count).fill(false);
+    let waiting = count;
+
+    // What every acquired bracket's use returns: the result of use, its
+    // defect if it threw, as nesting would pass it on, or, if an acquisition
+    // failed, an abort that carries the failure as a Right, so that each
+    // bracket still reports its own release errors and the result doesn't
+    // depend on which failure came first.
+    let open: (value: E.Either<E, T>) => void = () => undefined;
+    let fail: (error: unknown) => void = () => undefined;
+    const gate = new Promise<E.Either<E, T>>((resolve, reject) => {
+      open = resolve;
+      fail = reject;
+    });
+    // each acquired bracket handles it; nothing is left unhandled if none did
+    gate.catch(() => undefined);
+    const abort = (exit: Exit) => {
+      open(E.right(new Abort(exit)) as E.Either<E, T>);
+    };
+
+    // what each bracket returned, and the first defect by input order
+    const results = new Array<E.Either<E, T>>(count);
+    let defectAt = count;
+    let defect: unknown;
+    let running = count;
+    let done: () => void = () => undefined;
+    const settled = new Promise<void>((resolve) => {
+      done = resolve;
+    });
+
+    for (let i = 0; i < count; i++) {
+      const bracket = brackets[i];
+      enter(bracket, (resource: A) => () => {
+        resources[i] = resource;
+        acquired[i] = true;
+        waiting -= 1;
+        if (waiting === 0) {
+          enter(use, resources).then(open, fail);
+        }
+        return gate;
+      }).then(
+        (result) => {
+          if (!acquired[i]) {
+            abort(result);
+          }
+          results[i] = result;
+          running -= 1;
+          if (running === 0) {
+            done();
+          }
+        },
+        (error: unknown) => {
+          abort({ _tag: "Defect", defect: error });
+          if (i < defectAt) {
+            defectAt = i;
+            defect = error;
+          }
+          running -= 1;
+          if (running === 0) {
+            done();
+          }
+        },
+      );
+    }
+
+    // if use threw, the gate rejects with its defect, which wins
+    return settled.then(() =>
+      gate.then((value) => {
+        if (defectAt < count) {
+          return rejectWith<E.Either<E, T>>(defect);
+        }
+
+        for (let i = 0; i < count; i++) {
+          // a bracket's own result: its acquisition failed, or its release
+          // replaced what use returned
+          const result = results[i];
+          if (!acquired[i] || (result !== value && E.isLeft(result))) {
+            return result;
+          }
+        }
+
+        return value;
+      }),
+    );
+  };
+
 /**
  * @category instances
  * @since 1.0.0
@@ -295,59 +738,11 @@ export const sequenceSSeq = sequenceS_(ApplySeq);
 export const ApplyPar: Apply2<URI> = {
   ...Functor,
   ap:
-    <E, A, B>(fab: Bracket<E, (a: A) => B>, fa: Bracket<E, A>) =>
-    <T>(use: (resource: B) => TE.TaskEither<E, T>): TE.TaskEither<E, T> =>
-    () => {
-      let ab: O.Option<(a: A) => B> = O.none;
-      let a: O.Option<A> = O.none;
-
-      let resolvedFa: O.Option<E.Either<E, T>> = O.none;
-      let resolveFa = (value: E.Either<E, T>) => {
-        resolvedFa = O.some(value);
-      };
-
-      let resolvedFab: O.Option<E.Either<E, T>> = O.none;
-      let resolveFab = (value: E.Either<E, T>) => {
-        resolvedFab = O.some(value);
-      };
-
-      const promiseFa = fa((x) => () => {
-        if (O.isSome(resolvedFa)) {
-          return Promise.resolve(resolvedFa.value);
-        }
-        if (O.isSome(ab)) {
-          return use(ab.value(x))();
-        }
-        return new Promise<E.Either<E, T>>((resolve) => {
-          a = O.some(x);
-          resolveFa = resolve;
-        });
-      })().then((ea) => {
-        resolveFab(ea);
-        return ea;
-      });
-
-      const promiseFab = fab((f) => () => {
-        if (O.isSome(resolvedFab)) {
-          return Promise.resolve(resolvedFab.value);
-        }
-        if (O.isSome(a)) {
-          return use(f(a.value))().then((ret) => {
-            resolveFa(ret);
-            return promiseFa.then((retFa) => pipe(retFa, E.apSecond(ret)));
-          });
-        }
-        return new Promise<E.Either<E, T>>((resolve) => {
-          ab = O.some(f);
-          resolveFab = resolve;
-        });
-      })().then((eab) => {
-        resolveFa(eab);
-        return eab;
-      });
-
-      return Promise.all([promiseFab, promiseFa]).then(([eab]) => eab);
-    },
+    <E, A, B>(fab: Bracket<E, (a: A) => B>, fa: Bracket<E, A>): Bracket<E, B> =>
+    (use) =>
+      allPar<E, unknown>([fab, fa])(([f, a]) =>
+        use((f as (a: A) => B)(a as A)),
+      ),
 };
 
 /**
@@ -361,33 +756,75 @@ export const ApplicativePar: Applicative2<URI> = { ...Pointed, ...ApplyPar };
  * @since 1.0.0
  */
 export const ap =
-  <E, A>(fa: Bracket<E, A>) =>
-  <B>(fab: Bracket<E, (a: A) => B>) =>
-    ApplyPar.ap(fab, fa);
+  <E2, A>(fa: Bracket<E2, A>) =>
+  <E1, B>(fab: Bracket<E1, (a: A) => B>): Bracket<E1 | E2, B> =>
+    ApplyPar.ap(widen<E1 | E2, (a: A) => B>(fab), widen<E1 | E2, A>(fa));
 
 /**
  * @category apply
  * @since 1.0.0
  */
-export const apFirst = apFirst_(ApplyPar);
+export const apFirst: ApFirst = /*#__PURE__*/ apFirstWith(ApplyPar);
 
 /**
  * @category apply
  * @since 1.0.0
  */
-export const apSecond = apSecond_(ApplyPar);
+export const apSecond: ApSecond = /*#__PURE__*/ apSecondWith(ApplyPar);
+
+/**
+ * Combines brackets into one whose resource is a tuple. It acquires them all
+ * at once, calls `use` once every acquisition has succeeded and then releases
+ * them all. If an acquisition fails, `use` doesn't run and the ones that were
+ * acquired are released. The error is the first one in argument order.
+ *
+ * @example
+ * import { Bracket as B } from 'fp-ts-bracket'
+ * import * as E from 'fp-ts/Either'
+ * import * as TE from 'fp-ts/TaskEither'
+ *
+ * const released: Array<string> = []
+ * const resource = (name: string, available: boolean) =>
+ *   B.Bracket<string, string>(
+ *     available ? TE.right(name) : TE.left(`${name} is busy`),
+ *     () =>
+ *       TE.fromIO(() => {
+ *         released.push(name)
+ *       }),
+ *   )
+ *
+ * const all = B.sequenceT(resource('a', true), resource('b', false), resource('c', true))
+ *
+ * void all(() => TE.right('never runs'))().then((result) => {
+ *   assert.deepStrictEqual(result, E.left('b is busy'))
+ *   assert.deepStrictEqual(released.sort(), ['a', 'c'])
+ * })
+ *
+ * @category sequencing
+ * @since 1.0.0
+ */
+export const sequenceT: SequenceT = ((
+  ...brackets: ReadonlyArray<Bracket<unknown, unknown>>
+) => allPar(brackets)) as unknown as SequenceT;
 
 /**
  * @category sequencing
  * @since 1.0.0
  */
-export const sequenceT = sequenceT_(ApplyPar);
-
-/**
- * @category sequencing
- * @since 1.0.0
- */
-export const sequenceS = sequenceS_(ApplyPar);
+export const sequenceS: SequenceS = ((
+  brackets: Readonly<Record<string, Bracket<unknown, unknown>>>,
+): Bracket<unknown, Record<string, unknown>> => {
+  const keys = Object.keys(brackets);
+  const group = allPar(keys.map((key) => brackets[key]));
+  return (use) =>
+    group((resources) => {
+      const record: Record<string, unknown> = {};
+      keys.forEach((key, i) => {
+        record[key] = resources[i];
+      });
+      return use(record);
+    });
+}) as unknown as SequenceS;
 
 // -------------------------------------------------------------------------------------
 // monad
@@ -399,7 +836,12 @@ export const sequenceS = sequenceS_(ApplyPar);
  */
 export const Chain: Chain2<URI> = {
   ...ApplySeq,
-  chain: (fa, f) => (use) => fa((a) => f(a)(use)),
+  chain:
+    <E, A, B>(fa: Bracket<E, A>, f: (a: A) => Bracket<E, B>): Bracket<E, B> =>
+    <T>(use: (b: B) => TE.TaskEither<E, T>) => {
+      const next = (a: A): TE.TaskEither<E, T> => f(a)(use);
+      return () => enter(fa, next);
+    },
 };
 
 /**
@@ -430,13 +872,64 @@ export const MonadTask: MonadTask2<URI> = {
 };
 
 /**
+ * Acquires a resource that depends on another one. The inner resource is
+ * released first.
+ *
+ * @example
+ * import { Bracket as B } from 'fp-ts-bracket'
+ * import * as E from 'fp-ts/Either'
+ * import { pipe } from 'fp-ts/function'
+ * import * as TE from 'fp-ts/TaskEither'
+ *
+ * const log: Array<string> = []
+ * const resource = (name: string) =>
+ *   B.Bracket(
+ *     TE.fromIO(() => {
+ *       log.push(`open ${name}`)
+ *       return name
+ *     }),
+ *     () =>
+ *       TE.fromIO(() => {
+ *         log.push(`close ${name}`)
+ *       }),
+ *   )
+ *
+ * const transaction = pipe(
+ *   resource('connection'),
+ *   B.flatMap((connection) => resource(`transaction on ${connection}`)),
+ * )
+ *
+ * void transaction((tx) => TE.right(tx))().then((result) => {
+ *   assert.deepStrictEqual(result, E.right('transaction on connection'))
+ *   assert.deepStrictEqual(log, [
+ *     'open connection',
+ *     'open transaction on connection',
+ *     'close transaction on connection',
+ *     'close connection',
+ *   ])
+ * })
+ *
  * @category sequencing
  * @since 1.0.0
  */
 export const flatMap =
-  <E, A, B>(f: (a: A) => Bracket<E, B>) =>
-  (fa: Bracket<E, A>) =>
-    Chain.chain(fa, f);
+  <A, E2, B>(f: (a: A) => Bracket<E2, B>) =>
+  <E1>(ma: Bracket<E1, A>): Bracket<E1 | E2, B> =>
+    Chain.chain(widen<E1 | E2, A>(ma), (a) => widen<E1 | E2, B>(f(a)));
+
+/**
+ * Maps the resource through a TaskEither, which runs after the acquisition
+ * and before `use`.
+ *
+ * @category sequencing
+ * @since 0.4.0
+ */
+export const flatMapTaskEither =
+  <A, E2, B>(f: (a: A) => TE.TaskEither<E2, B>) =>
+  <E1>(ma: Bracket<E1, A>): Bracket<E1 | E2, B> =>
+    flatMap((a: A) => fromTaskEither(f(a)))(ma);
+
+const tapChain = /*#__PURE__*/ tap_(Chain);
 
 /**
  * Composes computations in sequence, using the return value of one computation to determine the next computation and
@@ -446,9 +939,21 @@ export const flatMap =
  * @since 1.0.0
  */
 export const tap: {
-  <A, E, _>(self: Bracket<E, A>, f: (a: A) => Bracket<E, _>): Bracket<E, A>;
-  <A, E, _>(f: (a: A) => Bracket<E, _>): (self: Bracket<E, A>) => Bracket<E, A>;
-} = /*#__PURE__*/ dual(2, tap_(Chain));
+  <E1, A, E2, _>(
+    self: Bracket<E1, A>,
+    f: (a: A) => Bracket<E2, _>,
+  ): Bracket<E1 | E2, A>;
+  <A, E2, _>(
+    f: (a: A) => Bracket<E2, _>,
+  ): <E1>(self: Bracket<E1, A>) => Bracket<E1 | E2, A>;
+} = /*#__PURE__*/ dual(
+  2,
+  <E1, A, E2, _>(
+    self: Bracket<E1, A>,
+    f: (a: A) => Bracket<E2, _>,
+  ): Bracket<E1 | E2, A> =>
+    tapChain(widen<E1 | E2, A>(self), (a) => widen<E1 | E2, _>(f(a))),
+);
 
 /**
  * @category combinators
@@ -483,6 +988,87 @@ export const tapTask: {
 } = /*#__PURE__*/ dual(2, tapTask_(FromTask, Chain));
 
 // -------------------------------------------------------------------------------------
+// error handling
+// -------------------------------------------------------------------------------------
+
+/**
+ * Maps the errors of the bracket's own acquisitions and releases. Errors
+ * from `use` already have the new type, and pass through untouched.
+ *
+ * @category error handling
+ * @since 0.4.0
+ */
+export const mapError =
+  <E, G>(f: (e: E) => G) =>
+  <A>(fa: Bracket<E, A>): Bracket<G, A> =>
+  <T>(use: (a: A) => TE.TaskEither<G, T>): TE.TaskEither<G, T> =>
+  () => {
+    // use's own Either, handed back as it was so that brackets around this
+    // one can tell it apart from their own errors
+    let used: E.Either<G, T> | undefined;
+    return enter(
+      widen<E | UseError<G>, A>(fa),
+      (a: A) => () =>
+        enter(use, a).then((result) => {
+          used = result;
+          return E.isLeft(result) ? E.left(new UseError(result.left)) : result;
+        }),
+    ).then((result) =>
+      E.isRight(result)
+        ? result
+        : result.left instanceof UseError
+          ? (used ?? E.left(result.left.error))
+          : E.left(f(result.left)),
+    );
+  };
+
+/**
+ * Acquires `onLeft(e)` instead when the bracket fails with `e` before `use`
+ * runs: when its acquisition fails, or for brackets combined in parallel or
+ * in sequence, when any of theirs does. Once `use` has run, nothing is
+ * acquired again, so a release that fails still fails with `E1`.
+ *
+ * @example
+ * import { Bracket as B } from 'fp-ts-bracket'
+ * import * as E from 'fp-ts/Either'
+ * import { pipe } from 'fp-ts/function'
+ * import * as TE from 'fp-ts/TaskEither'
+ *
+ * const connect = (host: string) =>
+ *   B.Bracket<string, string>(
+ *     host === 'primary' ? TE.left('primary is down') : TE.right(host),
+ *     () => TE.right(undefined),
+ *   )
+ *
+ * const connection = pipe(
+ *   connect('primary'),
+ *   B.orElse(() => connect('replica')),
+ * )
+ *
+ * void connection((host) => TE.right(`connected to ${host}`))().then((result) => {
+ *   assert.deepStrictEqual(result, E.right('connected to replica'))
+ * })
+ *
+ * @category error handling
+ * @since 0.4.0
+ */
+export const orElse =
+  <E1, E2, A>(onLeft: (e: E1) => Bracket<E2, A>) =>
+  (fa: Bracket<E1, A>): Bracket<E1 | E2, A> =>
+  <T>(use: (a: A) => TE.TaskEither<E1 | E2, T>): TE.TaskEither<E1 | E2, T> =>
+  () => {
+    let used = false;
+    return enter(widen<E1 | E2, A>(fa), (a: A) => {
+      used = true;
+      return () => enter(use, a);
+    }).then((result) =>
+      E.isRight(result) || used
+        ? result
+        : widen<E1 | E2, A>(onLeft(result.left as E1))(use)(),
+    );
+  };
+
+// -------------------------------------------------------------------------------------
 // do notation
 // -------------------------------------------------------------------------------------
 
@@ -490,21 +1076,37 @@ export const tapTask: {
  * @category do notation
  * @since 1.0.0
  */
-export const Do = of({});
+export const Do = /*#__PURE__*/ of({});
+
+const bindChain = /*#__PURE__*/ bind_(Chain);
 
 /**
  * @category do notation
  * @since 1.0.0
  */
-export const bind = bind_(Chain);
+export const bind: <N extends string, A, E2, B>(
+  name: Exclude<N, keyof A>,
+  f: (a: A) => Bracket<E2, B>,
+) => <E1>(
+  ma: Bracket<E1, A>,
+) => Bracket<
+  E1 | E2,
+  { readonly [K in keyof A | N]: K extends keyof A ? A[K] : B }
+> =
+  <N extends string, A, E2, B>(
+    name: Exclude<N, keyof A>,
+    f: (a: A) => Bracket<E2, B>,
+  ) =>
+  <E1>(ma: Bracket<E1, A>) =>
+    bindChain(name, (a: A) => widen<E1 | E2, B>(f(a)))(widen<E1 | E2, A>(ma));
 
 /**
  * @category do notation
  * @since 1.0.0
  */
-export const bindTo = bindTo_(Functor);
+export const bindTo = /*#__PURE__*/ bindTo_(Functor);
 
-const _let = let_(Functor);
+const _let = /*#__PURE__*/ let_(Functor);
 export {
   /**
    * @category do notation
@@ -517,45 +1119,117 @@ export {
  * @category do notation
  * @since 1.0.0
  */
-export const apS = apS_(ApplyPar);
+export const apS: ApS = /*#__PURE__*/ apSWith(ApplyPar);
 
 /**
  * @category do notation
  * @since 1.0.0
  */
-export const apSSeq = apS_(ApplySeq);
+export const apSSeq: ApS = /*#__PURE__*/ apSWith(ApplySeq);
 
 // -------------------------------------------------------------------------------------
 // array utils
 // -------------------------------------------------------------------------------------
 
+/**
+ * Acquires the brackets one after another, each inside the use of the one
+ * before, and calls `use` with all the resources once the last is acquired.
+ * It behaves like nesting them with `ApplySeq`, so resources are released
+ * in reverse order and the first error by input order wins, but each step
+ * starts on a fresh microtask, so the stack stays flat however many there
+ * are.
+ */
+const allSeq =
+  <E, A>(brackets: ReadonlyArray<Bracket<E, A>>): Bracket<E, Array<A>> =>
+  <T>(use: (resources: Array<A>) => TE.TaskEither<E, T>): TE.TaskEither<E, T> =>
+  () => {
+    const count = brackets.length;
+    const resources = new Array<A>(count);
+
+    const step = (i: number): Promise<E.Either<E, T>> =>
+      i === count
+        ? enter(use, resources)
+        : enter(brackets[i], (resource: A) => () => {
+            resources[i] = resource;
+            return Promise.resolve(i + 1).then(step);
+          });
+
+    return step(0);
+  };
+
+/**
+ * Types the resources of a bracket built from a non-empty array as non-empty.
+ */
+const nonEmpty = <E, A>(
+  bracket: Bracket<E, ReadonlyArray<A>>,
+): Bracket<E, RNEA.ReadonlyNonEmptyArray<A>> =>
+  bracket as unknown as Bracket<E, RNEA.ReadonlyNonEmptyArray<A>>;
+
 // In parallel
 
 /**
- * Equivalent to `ReadonlyNonEmptyArray#traverseWithIndex(ApplicativePar)`.
+ * Acquires every bracket at once and calls `use` with all the resources, in
+ * input order. Equivalent to `ReadonlyNonEmptyArray#traverseWithIndex(ApplicativePar)`.
  *
  * @category traversing
  * @since 1.0.0
  */
 export const traverseReadonlyNonEmptyArrayWithIndex =
-  RNEA.traverseWithIndex(ApplicativePar);
+  <A, E, B>(f: (index: number, a: A) => Bracket<E, B>) =>
+  (
+    as: RNEA.ReadonlyNonEmptyArray<A>,
+  ): Bracket<E, RNEA.ReadonlyNonEmptyArray<B>> =>
+    nonEmpty(allPar(as.map((a, i) => f(i, a))));
 
 /**
- * Equivalent to `ReadonlyArray#traverseWithIndex(ApplicativePar)`.
+ * Acquires every bracket at once and calls `use` with all the resources, in
+ * input order. Equivalent to `ReadonlyArray#traverseWithIndex(ApplicativePar)`.
  *
  * @category traversing
  * @since 1.0.0
  */
 export const traverseReadonlyArrayWithIndex =
-  RA.traverseWithIndex(ApplicativePar);
+  <A, E, B>(f: (index: number, a: A) => Bracket<E, B>) =>
+  (as: ReadonlyArray<A>): Bracket<E, ReadonlyArray<B>> =>
+    allPar(as.map((a, i) => f(i, a)));
 
 /**
- * Equivalent to `ReadonlyArray#traverse(ApplicativePar)`.
+ * Acquires a resource for every element at once and calls `use` with all of
+ * them, in input order. Equivalent to `ReadonlyArray#traverse(ApplicativePar)`.
+ *
+ * @example
+ * import { Bracket as B } from 'fp-ts-bracket'
+ * import * as E from 'fp-ts/Either'
+ * import { pipe } from 'fp-ts/function'
+ * import * as TE from 'fp-ts/TaskEither'
+ *
+ * const open: Set<number> = new Set()
+ * const port = (n: number) =>
+ *   B.Bracket(
+ *     TE.fromIO(() => {
+ *       open.add(n)
+ *       return n
+ *     }),
+ *     () =>
+ *       TE.fromIO(() => {
+ *         open.delete(n)
+ *       }),
+ *   )
+ *
+ * const ports = pipe([8080, 8081, 8082], B.traverseArray(port))
+ *
+ * void ports((ns) => TE.right(ns.length))().then((result) => {
+ *   assert.deepStrictEqual(result, E.right(3))
+ *   assert.deepStrictEqual(open.size, 0)
+ * })
  *
  * @category traversing
  * @since 1.0.0
  */
-export const traverseArray = RA.traverse(ApplicativePar);
+export const traverseArray =
+  <A, E, B>(f: (a: A) => Bracket<E, B>) =>
+  (as: ReadonlyArray<A>): Bracket<E, ReadonlyArray<B>> =>
+    allPar(as.map((a) => f(a)));
 
 /**
  * Equivalent to `ReadonlyArray#sequence(ApplicativePar)`.
@@ -563,27 +1237,37 @@ export const traverseArray = RA.traverse(ApplicativePar);
  * @category traversing
  * @since 1.0.0
  */
-export const sequenceArray = RA.sequence(ApplicativePar);
+export const sequenceArray = <E, A>(
+  as: ReadonlyArray<Bracket<E, A>>,
+): Bracket<E, ReadonlyArray<A>> => allPar(as);
 
 // In sequence
 
 /**
- * Equivalent to `ReadonlyNonEmptyArray#traverseWithIndex(ApplicativeSeq)`.
+ * Acquires the brackets one after another, in input order, and releases them
+ * in reverse. Equivalent to `ReadonlyNonEmptyArray#traverseWithIndex(ApplicativeSeq)`.
  *
  * @category traversing
  * @since 1.0.0
  */
 export const traverseSeqReadonlyNonEmptyArrayWithIndex =
-  RNEA.traverseWithIndex(ApplicativeSeq);
+  <A, E, B>(f: (index: number, a: A) => Bracket<E, B>) =>
+  (
+    as: RNEA.ReadonlyNonEmptyArray<A>,
+  ): Bracket<E, RNEA.ReadonlyNonEmptyArray<B>> =>
+    nonEmpty(allSeq(as.map((a, i) => f(i, a))));
 
 /**
- * Equivalent to `ReadonlyArray#traverseWithIndex(ApplicativeSeq)`.
+ * Acquires the brackets one after another, in input order, and releases them
+ * in reverse. Equivalent to `ReadonlyArray#traverseWithIndex(ApplicativeSeq)`.
  *
  * @category traversing
  * @since 1.0.0
  */
 export const traverseSeqReadonlyArrayWithIndex =
-  RA.traverseWithIndex(ApplicativeSeq);
+  <A, E, B>(f: (index: number, a: A) => Bracket<E, B>) =>
+  (as: ReadonlyArray<A>): Bracket<E, ReadonlyArray<B>> =>
+    allSeq(as.map((a, i) => f(i, a)));
 
 /**
  * Equivalent to `ReadonlyArray#traverse(ApplicativeSeq)`.
@@ -591,7 +1275,10 @@ export const traverseSeqReadonlyArrayWithIndex =
  * @category traversing
  * @since 1.0.0
  */
-export const traverseSeqArray = RA.traverse(ApplicativeSeq);
+export const traverseSeqArray =
+  <A, E, B>(f: (a: A) => Bracket<E, B>) =>
+  (as: ReadonlyArray<A>): Bracket<E, ReadonlyArray<B>> =>
+    allSeq(as.map((a) => f(a)));
 
 /**
  * Equivalent to `ReadonlyArray#sequence(ApplicativeSeq)`.
@@ -599,4 +1286,6 @@ export const traverseSeqArray = RA.traverse(ApplicativeSeq);
  * @category traversing
  * @since 1.0.0
  */
-export const sequenceSeqArray = RA.sequence(ApplicativeSeq);
+export const sequenceSeqArray = <E, A>(
+  as: ReadonlyArray<Bracket<E, A>>,
+): Bracket<E, ReadonlyArray<A>> => allSeq(as);

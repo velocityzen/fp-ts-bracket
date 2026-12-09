@@ -7,7 +7,7 @@
 /* eslint-disable  @typescript-eslint/unified-signatures */
 /* eslint-disable  prefer-rest-params */
 
-// NOTE! Bellow code comes from fp-ts internals
+// NOTE! The code below comes from fp-ts internals
 
 /** @internal */
 export const dual: {

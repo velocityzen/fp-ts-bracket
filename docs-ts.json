@@ -1,4 +1,5 @@
 {
   "srcDir": "./lib",
-  "exclude": ["lib/internal*.ts"]
+  "exclude": ["lib/internal*.ts"],
+  "projectHomepage": "https://github.com/velocityzen/fp-ts-bracket"
 }

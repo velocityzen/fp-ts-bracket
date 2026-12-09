@@ -1,11 +1,13 @@
 {
   "compilerOptions": {
-    "lib": ["esnext"],
     "target": "esnext",
-    "moduleResolution": "node",
+    "module": "esnext",
+    "lib": ["esnext"],
+    "moduleResolution": "bundler",
+    "rootDir": "./lib",
+    "types": [],
     "esModuleInterop": true,
     "strict": true,
-    "downlevelIteration": true,
     "noImplicitReturns": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
@@ -99,6 +101,6 @@
       }
     ]
   },
-  "include": ["./lib/**/*", "./tests/**/*", "rolldown.config.ts"],
+  "include": ["./lib/**/*"],
   "exclude": ["./node_modules"]
 }

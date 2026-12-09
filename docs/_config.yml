@@ -6,4 +6,4 @@ search_enabled: true
 # Aux links for the upper right navigation
 aux_links:
   'fp-ts-bracket on GitHub':
-    - 'https://velocityzen.github.io/fp-ts-bracket/'
+    - 'https://github.com/velocityzen/fp-ts-bracket'
