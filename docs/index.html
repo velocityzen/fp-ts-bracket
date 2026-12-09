@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="fp-ts-docs">
+<title>fp-ts-bracket</title>
+<meta name="description" content="Bracket Monad for fp-ts">
+<link rel="stylesheet" href="assets/style.css">
+<script>try{var t=localStorage.getItem("fp-ts-docs-theme");if(t)document.documentElement.dataset.theme=t}catch(e){}</script>
+<script defer src="assets/search-index.js"></script>
+<script defer src="assets/app.js"></script>
+</head>
+<body data-root="">
+<a class="skip-link" href="#content">Skip to content</a>
+<header class="topbar">
+<button class="icon-button menu-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false"><span></span></button>
+<a class="brand" href="index.html">fp-ts-bracket</a>
+<button class="search-trigger" type="button" aria-label="Search"><span>Search</span><kbd>/</kbd></button>
+<nav class="topbar-links"><a class="topbar-link" href="https://velocityzen.github.io/fp-ts-bracket/">Homepage</a><button class="icon-button theme-toggle" type="button" aria-label="Toggle color theme" title="Toggle color theme"></button></nav>
+</header>
+<div class="layout">
+<aside class="sidebar"><nav class="sidebar-nav" aria-label="Modules"><a class="nav-link" href="index.html" aria-current="page">Home</a><a class="nav-link" href="modules/index.html">Modules</a><ul class="module-list"><li><a href="modules/Bracket.ts.html">Bracket</a></li><li><a href="modules/index.ts.html">index</a></li></ul></nav></aside>
+<main id="content" class="content"><div class="prose"><h1 id="bracket-monad-for-fp-ts">Bracket Monad for fp-ts</h1>
+<p><a href="https://www.npmjs.com/package/fp-ts-bracket"><img src="https://img.shields.io/npm/v/fp-ts-bracket.svg?style=flat-square" alt="NPM Version"></a>
+<a href="https://www.npmjs.com/package/fp-ts-bracket"><img src="https://img.shields.io/npm/dt/fp-ts-bracket.svg?style=flat-square" alt="NPM Downloads"></a></p>
+<p><a href="https://gcanti.github.io/fp-ts">fp-ts</a> instances and combinators for
+brackets: resources with a way to acquire them and a way to release them.
+Combine brackets in parallel or in sequence, hand them a function that uses
+the resources, and every resource is released however that ends, whether it
+fails, throws or rejects.</p>
+<p><strong>Upgrading from 0.3?</strong> 1.0.0 releases resources when something throws,
+calls <code>use</code> from <code>of</code> on every run, starts parallel acquisitions in argument
+order and joins error types. The
+<a href="https://github.com/velocityzen/fp-ts-bracket/blob/main/UPGRADING.md">upgrade guide</a>
+lists every change and what to do about it.</p>
+<h2 id="installation">Installation</h2>
+<pre class="code"><code>npm install fp<span class="tok-punctuation">-</span>ts fp<span class="tok-punctuation">-</span>ts<span class="tok-punctuation">-</span>bracket</code></pre>
+<p>It needs Node.js 22 or later. <code>fp-ts</code> 2.16 or later is a peer dependency. Make sure to always have a single version of <code>fp-ts</code> installed in your project. Multiple versions are known to cause <code>tsc</code> to hang during compilation. You can check the versions currently installed using <code>npm ls fp-ts</code> (make sure there&#39;s a single version and all the others are marked as <code>deduped</code>).</p>
+<p>Import the whole library, or the module on its own (ESM or CommonJS):</p>
+<pre class="code" data-language="ts"><code><span class="tok-keyword">import</span> <span class="tok-punctuation">{</span> <span class="tok-type">Bracket</span> <span class="tok-keyword">as</span> <span class="tok-type">B</span> <span class="tok-punctuation">}</span> <span class="tok-keyword">from</span> <span class="tok-string">&quot;fp-ts-bracket&quot;</span><span class="tok-punctuation">;</span>
+<span class="tok-comment">// or</span>
+<span class="tok-keyword">import</span> <span class="tok-punctuation">*</span> <span class="tok-keyword">as</span> <span class="tok-type">B</span> <span class="tok-keyword">from</span> <span class="tok-string">&quot;fp-ts-bracket/Bracket&quot;</span><span class="tok-punctuation">;</span></code></pre>
+<p>The module path <code>fp-ts-bracket/Bracket</code> needs TypeScript&#39;s <code>moduleResolution</code>
+set to <code>node16</code>, <code>nodenext</code> or <code>bundler</code>. With the older <code>node</code> setting,
+import from the package root.</p>
+<h1 id="usage">Usage</h1>
+<p>A <code>Bracket&lt;E, R&gt;</code> is a resource of type <code>R</code>: how to acquire it and how to
+release it, either of which can fail with <code>E</code>. Combine brackets, then hand the
+result a function that uses the resources. You get back a <code>TaskEither</code> that
+acquires them, runs the function and releases them, whatever happens.</p>
+<pre class="code" data-language="ts"><code><span class="tok-keyword">import</span> <span class="tok-punctuation">{</span> open <span class="tok-punctuation">}</span> <span class="tok-keyword">from</span> <span class="tok-string">&quot;node:fs/promises&quot;</span><span class="tok-punctuation">;</span>
+<span class="tok-keyword">import</span> <span class="tok-punctuation">*</span> <span class="tok-keyword">as</span> <span class="tok-type">E</span> <span class="tok-keyword">from</span> <span class="tok-string">&quot;fp-ts/Either&quot;</span><span class="tok-punctuation">;</span>
+<span class="tok-keyword">import</span> <span class="tok-punctuation">{</span> pipe <span class="tok-punctuation">}</span> <span class="tok-keyword">from</span> <span class="tok-string">&quot;fp-ts/function&quot;</span><span class="tok-punctuation">;</span>
+<span class="tok-keyword">import</span> <span class="tok-punctuation">*</span> <span class="tok-keyword">as</span> <span class="tok-type">TE</span> <span class="tok-keyword">from</span> <span class="tok-string">&quot;fp-ts/TaskEither&quot;</span><span class="tok-punctuation">;</span>
+<span class="tok-keyword">import</span> <span class="tok-punctuation">{</span> <span class="tok-type">Bracket</span> <span class="tok-keyword">as</span> <span class="tok-type">B</span> <span class="tok-punctuation">}</span> <span class="tok-keyword">from</span> <span class="tok-string">&quot;fp-ts-bracket&quot;</span><span class="tok-punctuation">;</span>
+
+<span class="tok-keyword">const</span> <span class="tok-declaration">file</span> <span class="tok-punctuation">=</span> <span class="tok-punctuation">(</span>path<span class="tok-punctuation">:</span> <span class="tok-builtin">string</span><span class="tok-punctuation">,</span> flags<span class="tok-punctuation">:</span> <span class="tok-builtin">string</span><span class="tok-punctuation">)</span> <span class="tok-punctuation">=&gt;</span>
+  B<span class="tok-punctuation">.</span><span class="tok-type">Bracket</span><span class="tok-punctuation">(</span>
+    TE<span class="tok-punctuation">.</span><span class="tok-function">tryCatch</span><span class="tok-punctuation">(</span><span class="tok-punctuation">(</span><span class="tok-punctuation">)</span> <span class="tok-punctuation">=&gt;</span> <span class="tok-function">open</span><span class="tok-punctuation">(</span>path<span class="tok-punctuation">,</span> flags<span class="tok-punctuation">)</span><span class="tok-punctuation">,</span> E<span class="tok-punctuation">.</span>toError<span class="tok-punctuation">)</span><span class="tok-punctuation">,</span>
+    <span class="tok-punctuation">(</span>handle<span class="tok-punctuation">)</span> <span class="tok-punctuation">=&gt;</span> TE<span class="tok-punctuation">.</span><span class="tok-function">tryCatch</span><span class="tok-punctuation">(</span><span class="tok-punctuation">(</span><span class="tok-punctuation">)</span> <span class="tok-punctuation">=&gt;</span> handle<span class="tok-punctuation">.</span><span class="tok-function">close</span><span class="tok-punctuation">(</span><span class="tok-punctuation">)</span><span class="tok-punctuation">,</span> E<span class="tok-punctuation">.</span>toError<span class="tok-punctuation">)</span><span class="tok-punctuation">,</span>
+  <span class="tok-punctuation">)</span><span class="tok-punctuation">;</span>
+
+<span class="tok-comment">// both files are opened at once, and both are closed however the copy ends</span>
+<span class="tok-keyword">const</span> <span class="tok-declaration">copy</span> <span class="tok-punctuation">=</span> <span class="tok-function">pipe</span><span class="tok-punctuation">(</span>
+  B<span class="tok-punctuation">.</span><span class="tok-function">sequenceT</span><span class="tok-punctuation">(</span><span class="tok-function">file</span><span class="tok-punctuation">(</span><span class="tok-string">&quot;in.txt&quot;</span><span class="tok-punctuation">,</span> <span class="tok-string">&quot;r&quot;</span><span class="tok-punctuation">)</span><span class="tok-punctuation">,</span> <span class="tok-function">file</span><span class="tok-punctuation">(</span><span class="tok-string">&quot;out.txt&quot;</span><span class="tok-punctuation">,</span> <span class="tok-string">&quot;w&quot;</span><span class="tok-punctuation">)</span><span class="tok-punctuation">)</span><span class="tok-punctuation">,</span>
+  B<span class="tok-punctuation">.</span><span class="tok-function">use</span><span class="tok-punctuation">(</span><span class="tok-punctuation">(</span><span class="tok-punctuation">[</span>input<span class="tok-punctuation">,</span> output<span class="tok-punctuation">]</span><span class="tok-punctuation">)</span> <span class="tok-punctuation">=&gt;</span>
+    TE<span class="tok-punctuation">.</span><span class="tok-function">tryCatch</span><span class="tok-punctuation">(</span><span class="tok-keyword">async</span> <span class="tok-punctuation">(</span><span class="tok-punctuation">)</span> <span class="tok-punctuation">=&gt;</span> <span class="tok-punctuation">{</span>
+      <span class="tok-keyword">await</span> output<span class="tok-punctuation">.</span><span class="tok-function">writeFile</span><span class="tok-punctuation">(</span><span class="tok-keyword">await</span> input<span class="tok-punctuation">.</span><span class="tok-function">readFile</span><span class="tok-punctuation">(</span><span class="tok-punctuation">)</span><span class="tok-punctuation">)</span><span class="tok-punctuation">;</span>
+    <span class="tok-punctuation">}</span><span class="tok-punctuation">,</span> E<span class="tok-punctuation">.</span>toError<span class="tok-punctuation">)</span><span class="tok-punctuation">,</span>
+  <span class="tok-punctuation">)</span><span class="tok-punctuation">,</span>
+<span class="tok-punctuation">)</span><span class="tok-punctuation">;</span>
+
+<span class="tok-keyword">const</span> <span class="tok-declaration">result</span> <span class="tok-punctuation">=</span> <span class="tok-keyword">await</span> <span class="tok-function">copy</span><span class="tok-punctuation">(</span><span class="tok-punctuation">)</span><span class="tok-punctuation">;</span> <span class="tok-comment">// Either&lt;Error, void&gt;</span></code></pre>
+<h1 id="how-brackets-behave">How brackets behave</h1>
+<ul>
+<li><strong>Nothing runs until the TaskEither does</strong>, and every run acquires and
+releases again.</li>
+<li><strong>In parallel or in order.</strong> <code>ap</code>, <code>apFirst</code>, <code>apSecond</code>, <code>apS</code>,
+<code>sequenceT</code>, <code>sequenceS</code>, <code>sequenceArray</code> and the <code>traverse*</code> functions
+start every acquisition at once, in argument order. Their <code>Seq</code> versions (<code>apFirstSeq</code>,
+<code>sequenceTSeq</code>, <code>traverseSeqArray</code> and so on), <code>flatMap</code> and <code>bind</code> acquire
+one after another, each inside the one before.</li>
+<li><strong>Release order.</strong> Resources acquired one after another are released in
+reverse, the last acquired first. Resources acquired at once are released
+together, as soon as the outcome is known.</li>
+<li><strong>A failed acquisition</strong> skips <code>use</code>. Everything acquired so far is
+released. In parallel, the other acquisitions still finish and are then
+released.</li>
+<li><strong>Errors.</strong> A failed acquisition or release takes the place of what <code>use</code>
+returned. When several fail, the result is the error of the first one in
+argument order, both in parallel and in sequence.</li>
+<li><strong>Releases that need the outcome</strong>, to commit or roll back a transaction
+or to keep the error of <code>use</code> over their own, come from <code>BracketExit</code>,
+whose release also gets how <code>use</code> ended. It sees a Right only when <code>use</code>
+returned one and nothing inside the resource failed: if <code>use</code> threw, it
+sees the defect, and if <code>use</code> never ran because another acquisition
+failed, it sees a failure.</li>
+<li><strong>Recovering.</strong> <code>mapError</code> maps the bracket&#39;s own errors and leaves those
+of <code>use</code> alone. <code>orElse</code> acquires a fallback when the acquisition fails.</li>
+<li><strong>Error types join.</strong> <code>flatMap</code>, <code>ap</code>, <code>sequenceT</code> and the rest return a
+<code>Bracket&lt;E1 | E2, …&gt;</code>, and <code>use</code> adds the error type of the function.</li>
+<li><strong>Throws and rejections</strong> in <code>acquire</code>, <code>use</code>, <code>release</code> or a <code>map</code> or
+<code>flatMap</code> callback still release every resource, and then the TaskEither
+rejects with the original error. If several throw, the defect of <code>use</code> wins;
+after that, parallel combinators keep the first by argument order and
+sequential ones the innermost, as nesting does.</li>
+<li><strong>Any depth.</strong> Brackets nested through <code>ap</code>, <code>flatMap</code>, <code>map</code>, <code>mapError</code>
+or <code>orElse</code>, even hundreds of thousands deep, keep the stack flat: past a
+fixed depth, the next one starts on a fresh microtask. For many resources,
+prefer <code>traverseArray</code> and <code>traverseSeqArray</code> over
+<code>RA.traverse(B.ApplicativePar)</code>: they make one flat group, where fp-ts nests
+one per element and copies the array at each, which is quadratic.</li>
+</ul>
+<h1 id="documentation">Documentation</h1>
+<p><strong>Disclaimer</strong>. Teaching functional programming is out of scope of this project, so the documentation assumes you already know what FP is.</p>
+<p><strong>Disclaimer</strong>. Based on <a href="https://github.com/Avaq/fp-ts-bootstrap">fp-ts-bootstrap</a></p>
+<ul>
+<li><a href="https://velocityzen.github.io/fp-ts-bracket/">API reference</a>, generated
+from the source with <code>npm run docs</code> by
+<a href="https://github.com/velocityzen/fp-ts-docs">fp-ts-docs</a>, which also
+type-checks and runs every example.</li>
+<li><a href="https://github.com/velocityzen/fp-ts-bracket/blob/main/UPGRADING.md">Upgrading from 0.3</a>,
+with every change in 1.0.0 and what to do about it.</li>
+<li><a href="https://gcanti.github.io/fp-ts">fp-ts docs</a></li>
+<li><a href="https://gcanti.github.io/fp-ts/ecosystem/">ecosystem</a></li>
+</ul>
+<h1 id="license">License</h1>
+<p>The MIT License (MIT)</p></div></main>
+<aside class="toc"></aside>
+</div>
+<div class="search" hidden><div class="search-backdrop"></div><div class="search-panel" role="dialog" aria-modal="true" aria-label="Search">
+<input class="search-input" type="search" placeholder="Search the API" autocomplete="off" spellcheck="false" aria-label="Search the API">
+<ul class="search-results" role="listbox"></ul>
+<div class="search-help"><kbd>↑</kbd><kbd>↓</kbd> to move, <kbd>Enter</kbd> to open, <kbd>Esc</kbd> to close</div>
+</div></div>
+<footer class="footer">Generated by <a href="https://github.com/velocityzen/fp-ts-docs">fp-ts-docs</a></footer>
+</body>
+</html>

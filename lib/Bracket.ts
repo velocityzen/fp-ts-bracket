@@ -13,7 +13,13 @@ import {
 } from "fp-ts/lib/Apply.js";
 import { Chain2, bind as bind_ } from "fp-ts/lib/Chain.js";
 import * as E from "fp-ts/lib/Either.js";
-import { FromEither2 } from "fp-ts/lib/FromEither.js";
+import {
+  FromEither2,
+  fromEitherK as fromEitherK_,
+  fromOption as fromOption_,
+  fromOptionK as fromOptionK_,
+  fromPredicate as fromPredicate_,
+} from "fp-ts/lib/FromEither.js";
 import { FromIO2 } from "fp-ts/lib/FromIO.js";
 import { FromTask2 } from "fp-ts/lib/FromTask.js";
 import {
@@ -27,8 +33,10 @@ import { Monad2 } from "fp-ts/lib/Monad.js";
 import { MonadIO2 } from "fp-ts/lib/MonadIO.js";
 import { MonadTask2 } from "fp-ts/lib/MonadTask.js";
 import { NaturalTransformation22 } from "fp-ts/lib/NaturalTransformation.js";
+import type { Predicate } from "fp-ts/lib/Predicate.js";
 import { Pointed2 } from "fp-ts/lib/Pointed.js";
 import * as RNEA from "fp-ts/lib/ReadonlyNonEmptyArray.js";
+import type { Refinement } from "fp-ts/lib/Refinement.js";
 import * as T from "fp-ts/lib/Task.js";
 import * as TE from "fp-ts/lib/TaskEither.js";
 import {
@@ -61,9 +69,9 @@ declare module "fp-ts/HKT" {
 }
 
 /**
- * A resource of type `R` whose acquisition or disposal can fail with `E`.
+ * A resource of type `R` whose acquisition or release can fail with `E`.
  * Give it a `use` function and it returns a TaskEither that acquires the
- * resource, runs `use` with it and disposes it.
+ * resource, runs `use` with it and releases it.
  *
  * `E` is invariant: it types both what `use` may fail with and what the
  * result fails with, so TypeScript checks it in both directions. The
@@ -101,10 +109,10 @@ export type ResourceOf<B extends AnyBracket> = B extends (
   : never;
 
 /**
- * The error type of a Bracket: what acquiring or disposing it can fail with.
+ * The error type of a Bracket: what acquiring or releasing it can fail with.
  *
  * @category model
- * @since 0.4.0
+ * @since 1.0.0
  */
 export type ErrorOf<B extends AnyBracket> = B extends (
   use: any,
@@ -120,7 +128,7 @@ export type ErrorOf<B extends AnyBracket> = B extends (
  * `use` threw, or its promise rejected, with `defect`.
  *
  * @category model
- * @since 0.4.0
+ * @since 1.0.0
  */
 export interface Defect {
   readonly _tag: "Defect";
@@ -140,7 +148,7 @@ export interface Defect {
  * always the bracket's own, and it is typed `unknown`.
  *
  * @category model
- * @since 0.4.0
+ * @since 1.0.0
  */
 export type Exit<E = unknown> = E.Either<E, unknown> | Defect;
 
@@ -212,11 +220,11 @@ const acquireOnly =
     );
 
 /**
- * Builds a Bracket from an acquisition and a disposal.
+ * Builds a Bracket from an acquisition and a release.
  *
- * Like `TE.bracket`, it disposes the resource once `use` settles, and a
- * failed disposal replaces the result of `use`. Unlike `TE.bracket`, it
- * also disposes when `use` throws or its promise rejects, and then rejects
+ * Like `TE.bracket`, it releases the resource once `use` settles, and a
+ * failed release replaces the result of `use`. Unlike `TE.bracket`, it
+ * also releases it when `use` throws or its promise rejects, and then rejects
  * with the original error.
  *
  * @example
@@ -249,8 +257,8 @@ const acquireOnly =
  */
 export const Bracket = <E, R>(
   acquire: TE.TaskEither<E, R>,
-  dispose: (resource: R) => TE.TaskEither<E, void>,
-): Bracket<E, R> => BracketExit(acquire, (resource) => dispose(resource));
+  release: (resource: R) => TE.TaskEither<E, void>,
+): Bracket<E, R> => BracketExit(acquire, (resource) => release(resource));
 
 /**
  * Builds a Bracket whose release sees how `use` ended: with the Either it
@@ -280,7 +288,7 @@ export const Bracket = <E, R>(
  * })
  *
  * @category constructors
- * @since 0.4.0
+ * @since 1.0.0
  */
 export const BracketExit =
   <E, R>(
@@ -353,7 +361,7 @@ export const noDispose = <E>(): TE.TaskEither<E, undefined> =>
  * @category conversions
  * @since 1.0.0
  */
-export const fromIO = <E, R>(fa: IO<R>): Bracket<E, R> =>
+export const fromIO = <E = never, R = never>(fa: IO<R>): Bracket<E, R> =>
   acquireOnly<E, R>(TE.fromIO(fa));
 
 /**
@@ -369,7 +377,7 @@ export const FromIO: FromIO2<URI> = {
  * @category conversions
  * @since 1.0.0
  */
-export const fromTask = <E, R>(fa: T.Task<R>): Bracket<E, R> =>
+export const fromTask = <E = never, R = never>(fa: T.Task<R>): Bracket<E, R> =>
   acquireOnly<E, R>(TE.fromTask(fa));
 
 /**
@@ -381,6 +389,28 @@ export const FromTask: FromTask2<URI> = {
   fromIO,
   fromTask,
 };
+
+/**
+ * Lifts a function that returns an IO into one that returns a Bracket.
+ *
+ * @category lifting
+ * @since 1.0.0
+ */
+export const fromIOK =
+  <A extends ReadonlyArray<unknown>, B>(f: (...a: A) => IO<B>) =>
+  <E = never>(...a: A): Bracket<E, B> =>
+    fromIO(f(...a));
+
+/**
+ * Lifts a function that returns a Task into one that returns a Bracket.
+ *
+ * @category lifting
+ * @since 1.0.0
+ */
+export const fromTaskK =
+  <A extends ReadonlyArray<unknown>, B>(f: (...a: A) => T.Task<B>) =>
+  <E = never>(...a: A): Bracket<E, B> =>
+    fromTask(f(...a));
 
 /**
  * @category conversions
@@ -399,6 +429,20 @@ export const fromTaskEither: NaturalTransformation22<TE.URI, URI> = <E, R>(
 export const fromAcquire = fromTaskEither;
 
 /**
+ * Lifts a function that returns a TaskEither into one that returns a
+ * Bracket with nothing to release.
+ *
+ * @category lifting
+ * @since 1.0.0
+ */
+export const fromTaskEitherK =
+  <A extends ReadonlyArray<unknown>, E, B>(
+    f: (...a: A) => TE.TaskEither<E, B>,
+  ) =>
+  (...a: A): Bracket<E, B> =>
+    fromTaskEither(f(...a));
+
+/**
  * @category conversions
  * @since 1.0.0
  */
@@ -413,6 +457,40 @@ export const FromEither: FromEither2<URI> = {
   URI,
   fromEither,
 };
+
+/**
+ * Lifts a function that returns an Either into one that returns a Bracket.
+ *
+ * @category lifting
+ * @since 1.0.0
+ */
+export const fromEitherK = /*#__PURE__*/ fromEitherK_(FromEither);
+
+/**
+ * A Bracket that acquires the value of a Some, or fails with `onNone()`.
+ *
+ * @category conversions
+ * @since 1.0.0
+ */
+export const fromOption = /*#__PURE__*/ fromOption_(FromEither);
+
+/**
+ * Lifts a function that returns an Option into one that returns a Bracket,
+ * which fails with `onNone()` for a None.
+ *
+ * @category lifting
+ * @since 1.0.0
+ */
+export const fromOptionK = /*#__PURE__*/ fromOptionK_(FromEither);
+
+/**
+ * A Bracket that acquires the value if it passes the predicate, or fails
+ * with `onFalse(value)`.
+ *
+ * @category lifting
+ * @since 1.0.0
+ */
+export const fromPredicate = /*#__PURE__*/ fromPredicate_(FromEither);
 
 /**
  * @category instances
@@ -558,6 +636,18 @@ export const ApplicativeSeq: Applicative2<URI> = {
   ...Pointed,
   ...ApplySeq,
 };
+
+/**
+ * Like `ap`, but acquires the function's resource first, then the value's,
+ * and releases them in reverse.
+ *
+ * @category apply
+ * @since 1.0.0
+ */
+export const apSeq =
+  <E2, A>(fa: Bracket<E2, A>) =>
+  <E1, B>(fab: Bracket<E1, (a: A) => B>): Bracket<E1 | E2, B> =>
+    ApplySeq.ap(widen<E1 | E2, (a: A) => B>(fab), widen<E1 | E2, A>(fa));
 
 /**
  * @category apply
@@ -912,22 +1002,110 @@ export const MonadTask: MonadTask2<URI> = {
  * @category sequencing
  * @since 1.0.0
  */
-export const flatMap =
-  <A, E2, B>(f: (a: A) => Bracket<E2, B>) =>
-  <E1>(ma: Bracket<E1, A>): Bracket<E1 | E2, B> =>
-    Chain.chain(widen<E1 | E2, A>(ma), (a) => widen<E1 | E2, B>(f(a)));
+export const flatMap: {
+  <A, E2, B>(
+    f: (a: A) => Bracket<E2, B>,
+  ): <E1>(ma: Bracket<E1, A>) => Bracket<E1 | E2, B>;
+  <E1, A, E2, B>(
+    ma: Bracket<E1, A>,
+    f: (a: A) => Bracket<E2, B>,
+  ): Bracket<E1 | E2, B>;
+} = /*#__PURE__*/ dual(
+  2,
+  <E1, A, E2, B>(
+    ma: Bracket<E1, A>,
+    f: (a: A) => Bracket<E2, B>,
+  ): Bracket<E1 | E2, B> =>
+    Chain.chain(widen<E1 | E2, A>(ma), (a) => widen<E1 | E2, B>(f(a))),
+);
+
+/**
+ * Acquires the resource of a bracket that is itself the resource, inside it.
+ *
+ * @category sequencing
+ * @since 1.0.0
+ */
+export const flatten = <E1, E2, A>(
+  mma: Bracket<E1, Bracket<E2, A>>,
+): Bracket<E1 | E2, A> => flatMap(mma, (ma) => ma);
 
 /**
  * Maps the resource through a TaskEither, which runs after the acquisition
  * and before `use`.
  *
  * @category sequencing
- * @since 0.4.0
+ * @since 1.0.0
  */
-export const flatMapTaskEither =
-  <A, E2, B>(f: (a: A) => TE.TaskEither<E2, B>) =>
-  <E1>(ma: Bracket<E1, A>): Bracket<E1 | E2, B> =>
-    flatMap((a: A) => fromTaskEither(f(a)))(ma);
+export const flatMapTaskEither: {
+  <A, E2, B>(
+    f: (a: A) => TE.TaskEither<E2, B>,
+  ): <E1>(self: Bracket<E1, A>) => Bracket<E1 | E2, B>;
+  <E1, A, E2, B>(
+    self: Bracket<E1, A>,
+    f: (a: A) => TE.TaskEither<E2, B>,
+  ): Bracket<E1 | E2, B>;
+} = /*#__PURE__*/ dual(
+  2,
+  <E1, A, E2, B>(
+    self: Bracket<E1, A>,
+    f: (a: A) => TE.TaskEither<E2, B>,
+  ): Bracket<E1 | E2, B> => flatMap(self, (a: A) => fromTaskEither(f(a))),
+);
+
+/**
+ * Maps the resource through an IO, which runs after the acquisition and
+ * before `use`.
+ *
+ * @category sequencing
+ * @since 1.0.0
+ */
+export const flatMapIO: {
+  <A, B>(f: (a: A) => IO<B>): <E>(self: Bracket<E, A>) => Bracket<E, B>;
+  <E, A, B>(self: Bracket<E, A>, f: (a: A) => IO<B>): Bracket<E, B>;
+} = /*#__PURE__*/ dual(
+  2,
+  <E, A, B>(self: Bracket<E, A>, f: (a: A) => IO<B>): Bracket<E, B> =>
+    flatMap(self, (a: A) => fromIO<E, B>(f(a))),
+);
+
+/**
+ * Maps the resource through a Task, which runs after the acquisition and
+ * before `use`.
+ *
+ * @category sequencing
+ * @since 1.0.0
+ */
+export const flatMapTask: {
+  <A, B>(f: (a: A) => T.Task<B>): <E>(self: Bracket<E, A>) => Bracket<E, B>;
+  <E, A, B>(self: Bracket<E, A>, f: (a: A) => T.Task<B>): Bracket<E, B>;
+} = /*#__PURE__*/ dual(
+  2,
+  <E, A, B>(self: Bracket<E, A>, f: (a: A) => T.Task<B>): Bracket<E, B> =>
+    flatMap(self, (a: A) => fromTask<E, B>(f(a))),
+);
+
+/**
+ * Maps the resource through an Either after the acquisition. A Left fails
+ * the bracket, and releases the resource without running `use`.
+ *
+ * @category sequencing
+ * @since 1.0.0
+ */
+export const flatMapEither: {
+  <A, E2, B>(
+    f: (a: A) => E.Either<E2, B>,
+  ): <E1>(self: Bracket<E1, A>) => Bracket<E1 | E2, B>;
+  <E1, A, E2, B>(
+    self: Bracket<E1, A>,
+    f: (a: A) => E.Either<E2, B>,
+  ): Bracket<E1 | E2, B>;
+} = /*#__PURE__*/ dual(
+  2,
+  <E1, A, E2, B>(
+    self: Bracket<E1, A>,
+    f: (a: A) => E.Either<E2, B>,
+  ): Bracket<E1 | E2, B> => flatMap(self, (a: A) => fromEither(f(a))),
+);
 
 const tapChain = /*#__PURE__*/ tap_(Chain);
 
@@ -987,6 +1165,58 @@ export const tapTask: {
   <E, A, _>(self: Bracket<E, A>, f: (a: A) => T.Task<_>): Bracket<E, A>;
 } = /*#__PURE__*/ dual(2, tapTask_(FromTask, Chain));
 
+/**
+ * Runs a TaskEither with the resource after the acquisition and before
+ * `use`, and keeps the resource. A Left fails the bracket, and releases the
+ * resource without running `use`.
+ *
+ * @category combinators
+ * @since 1.0.0
+ */
+export const tapTaskEither: {
+  <A, E2, _>(
+    f: (a: A) => TE.TaskEither<E2, _>,
+  ): <E1>(self: Bracket<E1, A>) => Bracket<E1 | E2, A>;
+  <E1, A, E2, _>(
+    self: Bracket<E1, A>,
+    f: (a: A) => TE.TaskEither<E2, _>,
+  ): Bracket<E1 | E2, A>;
+} = /*#__PURE__*/ dual(
+  2,
+  <E1, A, E2, _>(
+    self: Bracket<E1, A>,
+    f: (a: A) => TE.TaskEither<E2, _>,
+  ): Bracket<E1 | E2, A> => tap(self, (a: A) => fromTaskEither(f(a))),
+);
+
+/**
+ * Fails with `onFalse(resource)`, releasing the resource without running
+ * `use`, when the resource doesn't pass the predicate. The error type joins
+ * the bracket's.
+ *
+ * @category filtering
+ * @since 1.0.0
+ */
+export const filterOrElse: {
+  <A, B extends A, E2>(
+    refinement: Refinement<A, B>,
+    onFalse: (a: A) => E2,
+  ): <E1>(self: Bracket<E1, A>) => Bracket<E1 | E2, B>;
+  <A, E2>(
+    predicate: Predicate<A>,
+    onFalse: (a: A) => E2,
+  ): <E1, B extends A>(self: Bracket<E1, B>) => Bracket<E1 | E2, B>;
+  <A, E2>(
+    predicate: Predicate<A>,
+    onFalse: (a: A) => E2,
+  ): <E1>(self: Bracket<E1, A>) => Bracket<E1 | E2, A>;
+} =
+  <A, E2>(predicate: Predicate<A>, onFalse: (a: A) => E2) =>
+  <E1>(self: Bracket<E1, A>): Bracket<E1 | E2, A> =>
+    flatMapEither(self, (a: A) =>
+      predicate(a) ? E.right(a) : E.left(onFalse(a)),
+    );
+
 // -------------------------------------------------------------------------------------
 // error handling
 // -------------------------------------------------------------------------------------
@@ -996,31 +1226,37 @@ export const tapTask: {
  * from `use` already have the new type, and pass through untouched.
  *
  * @category error handling
- * @since 0.4.0
+ * @since 1.0.0
  */
-export const mapError =
-  <E, G>(f: (e: E) => G) =>
-  <A>(fa: Bracket<E, A>): Bracket<G, A> =>
-  <T>(use: (a: A) => TE.TaskEither<G, T>): TE.TaskEither<G, T> =>
-  () => {
-    // use's own Either, handed back as it was so that brackets around this
-    // one can tell it apart from their own errors
-    let used: E.Either<G, T> | undefined;
-    return enter(
-      widen<E | UseError<G>, A>(fa),
-      (a: A) => () =>
-        enter(use, a).then((result) => {
-          used = result;
-          return E.isLeft(result) ? E.left(new UseError(result.left)) : result;
-        }),
-    ).then((result) =>
-      E.isRight(result)
-        ? result
-        : result.left instanceof UseError
-          ? (used ?? E.left(result.left.error))
-          : E.left(f(result.left)),
-    );
-  };
+export const mapError: {
+  <E, G>(f: (e: E) => G): <A>(self: Bracket<E, A>) => Bracket<G, A>;
+  <E, A, G>(self: Bracket<E, A>, f: (e: E) => G): Bracket<G, A>;
+} = /*#__PURE__*/ dual(
+  2,
+  <E, A, G>(fa: Bracket<E, A>, f: (e: E) => G): Bracket<G, A> =>
+    <T>(use: (a: A) => TE.TaskEither<G, T>): TE.TaskEither<G, T> =>
+    () => {
+      // use's own Either, handed back as it was so that brackets around this
+      // one can tell it apart from their own errors
+      let used: E.Either<G, T> | undefined;
+      return enter(
+        widen<E | UseError<G>, A>(fa),
+        (a: A) => () =>
+          enter(use, a).then((result) => {
+            used = result;
+            return E.isLeft(result)
+              ? E.left(new UseError(result.left))
+              : result;
+          }),
+      ).then((result) =>
+        E.isRight(result)
+          ? result
+          : result.left instanceof UseError
+            ? (used ?? E.left(result.left.error))
+            : E.left(f(result.left)),
+      );
+    },
+);
 
 /**
  * Acquires `onLeft(e)` instead when the bracket fails with `e` before `use`
@@ -1050,7 +1286,7 @@ export const mapError =
  * })
  *
  * @category error handling
- * @since 0.4.0
+ * @since 1.0.0
  */
 export const orElse =
   <E1, E2, A>(onLeft: (e: E1) => Bracket<E2, A>) =>
@@ -1194,6 +1430,14 @@ export const traverseReadonlyArrayWithIndex =
     allPar(as.map((a, i) => f(i, a)));
 
 /**
+ * Same as [`traverseReadonlyArrayWithIndex`](#traversereadonlyarraywithindex).
+ *
+ * @category traversing
+ * @since 1.0.0
+ */
+export const traverseArrayWithIndex = traverseReadonlyArrayWithIndex;
+
+/**
  * Acquires a resource for every element at once and calls `use` with all of
  * them, in input order. Equivalent to `ReadonlyArray#traverse(ApplicativePar)`.
  *
@@ -1250,7 +1494,7 @@ export const sequenceArray = <E, A>(
  * @category traversing
  * @since 1.0.0
  */
-export const traverseSeqReadonlyNonEmptyArrayWithIndex =
+export const traverseReadonlyNonEmptyArrayWithIndexSeq =
   <A, E, B>(f: (index: number, a: A) => Bracket<E, B>) =>
   (
     as: RNEA.ReadonlyNonEmptyArray<A>,
@@ -1264,10 +1508,38 @@ export const traverseSeqReadonlyNonEmptyArrayWithIndex =
  * @category traversing
  * @since 1.0.0
  */
-export const traverseSeqReadonlyArrayWithIndex =
+export const traverseReadonlyArrayWithIndexSeq =
   <A, E, B>(f: (index: number, a: A) => Bracket<E, B>) =>
   (as: ReadonlyArray<A>): Bracket<E, ReadonlyArray<B>> =>
     allSeq(as.map((a, i) => f(i, a)));
+
+/**
+ * Same as [`traverseReadonlyArrayWithIndexSeq`](#traversereadonlyarraywithindexseq).
+ *
+ * @category traversing
+ * @since 1.0.0
+ */
+export const traverseSeqArrayWithIndex = traverseReadonlyArrayWithIndexSeq;
+
+/**
+ * Same as [`traverseReadonlyNonEmptyArrayWithIndexSeq`](#traversereadonlynonemptyarraywithindexseq).
+ *
+ * @deprecated Use [`traverseReadonlyNonEmptyArrayWithIndexSeq`](#traversereadonlynonemptyarraywithindexseq), the name fp-ts uses. Kept as an alias, to be removed in 2.0.0.
+ * @category traversing
+ * @since 1.0.0
+ */
+export const traverseSeqReadonlyNonEmptyArrayWithIndex =
+  traverseReadonlyNonEmptyArrayWithIndexSeq;
+
+/**
+ * Same as [`traverseReadonlyArrayWithIndexSeq`](#traversereadonlyarraywithindexseq).
+ *
+ * @deprecated Use [`traverseReadonlyArrayWithIndexSeq`](#traversereadonlyarraywithindexseq), the name fp-ts uses. Kept as an alias, to be removed in 2.0.0.
+ * @category traversing
+ * @since 1.0.0
+ */
+export const traverseSeqReadonlyArrayWithIndex =
+  traverseReadonlyArrayWithIndexSeq;
 
 /**
  * Equivalent to `ReadonlyArray#traverse(ApplicativeSeq)`.

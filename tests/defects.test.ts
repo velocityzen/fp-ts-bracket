@@ -30,7 +30,7 @@ describe("a single bracket", () => {
     const { log, open, resource } = createResources();
 
     await expect(resource("a", 1)(use)()).rejects.toBe(boom);
-    expect(log).toStrictEqual(["acquire a", "acquired a", "dispose a"]);
+    expect(log).toStrictEqual(["acquire a", "acquired a", "release a"]);
     expect(open.size).toBe(0);
   });
 
@@ -43,7 +43,7 @@ describe("a single bracket", () => {
     const task = resource("a", 1)(use);
     expect(log).toStrictEqual([]);
     await expect(task()).rejects.toBe(boom);
-    expect(log).toContain("dispose a");
+    expect(log).toContain("release a");
   });
 
   test("rejects with what use threw even if it isn't an Error", async () => {
@@ -52,19 +52,19 @@ describe("a single bracket", () => {
     await expect(resource("a", 1)(throwing("text"))()).rejects.toBe("text");
   });
 
-  test("keeps the defect of use over a failed disposal", async () => {
+  test("keeps the defect of use over a failed release", async () => {
     const { log, resource } = createResources();
-    const bracket = resource("a", 1, { disposeError: "no dispose" });
+    const bracket = resource("a", 1, { releaseError: "no release" });
 
     await expect(bracket(throwing(boom))()).rejects.toBe(boom);
-    expect(log).toContain("dispose a");
+    expect(log).toContain("release a");
   });
 
   test.each([
-    ["throws", throwing(new Error("dispose"))],
-    ["rejects", rejecting(new Error("dispose"))],
-  ])("keeps the defect of use when disposal %s", async (_, dispose) => {
-    const bracket = B.Bracket<string, number>(TE.of(1), dispose);
+    ["throws", throwing(new Error("release"))],
+    ["rejects", rejecting(new Error("release"))],
+  ])("keeps the defect of use when release %s", async (_, release) => {
+    const bracket = B.Bracket<string, number>(TE.of(1), release);
 
     await expect(bracket(throwing(boom))()).rejects.toBe(boom);
   });
@@ -72,8 +72,8 @@ describe("a single bracket", () => {
   test.each([
     ["throws", throwing(boom)],
     ["rejects", rejecting(boom)],
-  ])("rejects when disposal %s after use succeeds", async (_, dispose) => {
-    const bracket = B.Bracket<string, number>(TE.of(1), dispose);
+  ])("rejects when release %s after use succeeds", async (_, release) => {
+    const bracket = B.Bracket<string, number>(TE.of(1), release);
 
     await expect(run(bracket)).rejects.toBe(boom);
   });
@@ -81,17 +81,17 @@ describe("a single bracket", () => {
   test.each([
     ["throws", throwing(boom)()],
     ["rejects", rejecting(boom)()],
-  ])("rejects without disposing when acquisition %s", async (_, acquire) => {
-    let disposed = 0;
+  ])("rejects without releasing when acquisition %s", async (_, acquire) => {
+    let released = 0;
     const bracket = B.Bracket<string, number>(acquire, () => () => {
-      disposed += 1;
+      released += 1;
       return Promise.resolve(E.right(undefined));
     });
 
     // a synchronous throw comes back as a rejected promise, not a throw
     const task = run(bracket);
     await expect(task).rejects.toBe(boom);
-    expect(disposed).toBe(0);
+    expect(released).toBe(0);
   });
 });
 
@@ -119,7 +119,7 @@ describe("mapping and chaining", () => {
     );
 
     await expect(run(bracket)).rejects.toBe(boom);
-    expect(log).toStrictEqual(["acquire a", "acquired a", "dispose a"]);
+    expect(log).toStrictEqual(["acquire a", "acquired a", "release a"]);
     expect(open.size).toBe(0);
   });
 
@@ -150,10 +150,10 @@ describe.each(combinations)("%s", (_, sequenceT) => {
     );
 
     await expect(bracket(throwing(boom))()).rejects.toBe(boom);
-    expect(log.filter((line) => line.startsWith("dispose")).sort()).toEqual([
-      "dispose a",
-      "dispose b",
-      "dispose c",
+    expect(log.filter((line) => line.startsWith("release")).sort()).toEqual([
+      "release a",
+      "release b",
+      "release c",
     ]);
     expect(open.size).toBe(0);
   });
@@ -170,7 +170,7 @@ describe.each(combinations)("%s", (_, sequenceT) => {
     expect(open.size).toBe(0);
   });
 
-  test("releases the others when one disposal throws", async () => {
+  test("releases the others when one release throws", async () => {
     const { open, resource } = createResources();
     const bracket = sequenceT(
       resource("a", 1),
@@ -296,11 +296,11 @@ describe("parallel precedence", () => {
         resource("a", 1),
         B.mapError((e) => e),
       ),
-      resource("b", 2, { disposeError: "no dispose b" }),
+      resource("b", 2, { releaseError: "no release b" }),
     );
 
     expect(await bracket(() => TE.left("no use"))()).toStrictEqual(
-      E.left("no dispose b"),
+      E.left("no release b"),
     );
   });
 });

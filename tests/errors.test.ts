@@ -137,11 +137,11 @@ describe("mapError", () => {
   test("maps a failed release", async () => {
     const { resource } = createResources();
     const bracket = pipe(
-      resource("a", 1, { disposeError: "no dispose" }),
+      resource("a", 1, { releaseError: "no release" }),
       B.mapError((e) => `mapped ${e}`),
     );
 
-    expect(await run(bracket)).toStrictEqual(E.left("mapped no dispose"));
+    expect(await run(bracket)).toStrictEqual(E.left("mapped no release"));
   });
 
   test("leaves the errors of use alone", async () => {
@@ -204,7 +204,7 @@ describe("orElse", () => {
       "failed primary",
       "acquire replica after down",
       "acquired replica after down",
-      "dispose replica after down",
+      "release replica after down",
     ]);
     expect(open.size).toBe(0);
   });
@@ -226,7 +226,7 @@ describe("orElse", () => {
     const { log, resource } = createResources();
     let uses = 0;
     const bracket = pipe(
-      resource("primary", "p", { disposeError: "no dispose" }),
+      resource("primary", "p", { releaseError: "no release" }),
       B.orElse(() => resource("replica", "r")),
     );
 
@@ -235,7 +235,7 @@ describe("orElse", () => {
       return TE.right(value);
     })();
 
-    expect(result).toStrictEqual(E.left("no dispose"));
+    expect(result).toStrictEqual(E.left("no release"));
     expect(uses).toBe(1);
     expect(log.some((line) => line.includes("replica"))).toBe(false);
   });
@@ -276,7 +276,7 @@ describe("flatMapTaskEither", () => {
     );
 
     expect(await run(bracket)).toStrictEqual(E.right(20));
-    expect(log).toStrictEqual(["acquire a", "acquired a", "map", "dispose a"]);
+    expect(log).toStrictEqual(["acquire a", "acquired a", "map", "release a"]);
   });
 
   test("a failed TaskEither skips use and releases the resource", async () => {

@@ -1,3 +1,4 @@
+import * as E from "fp-ts/lib/Either";
 import { pipe } from "fp-ts/lib/function";
 import * as TE from "fp-ts/lib/TaskEither";
 import { describe, expectTypeOf, test } from "vitest";
@@ -192,5 +193,75 @@ describe("combinators join error types", () => {
         exit._tag === "Defect" ? TE.right(undefined) : TE.right(undefined),
       ),
     ).toEqualTypeOf<B.Bracket<Error, number>>();
+  });
+});
+
+// MM-1186: what 1.0.0 adds joins error types like the rest of the API
+describe("the additions of 1.0.0", () => {
+  const otherNumber = B.of<Other, number>(1);
+
+  test("take the bracket first or last", () => {
+    expectTypeOf(B.flatMap(errBracket, () => otherBracket)).toEqualTypeOf<
+      B.Bracket<Error | Other, string>
+    >();
+    expectTypeOf(B.mapError(errBracket, () => other)).toEqualTypeOf<
+      B.Bracket<Other, number>
+    >();
+    expectTypeOf(
+      B.flatMapTaskEither(errBracket, () => TE.left<Other, string>(other)),
+    ).toEqualTypeOf<B.Bracket<Error | Other, string>>();
+  });
+
+  test("join the error types of what they combine", () => {
+    expectTypeOf(
+      pipe(
+        errBracket,
+        B.flatMapEither((n) => E.right<Other, string>(String(n))),
+      ),
+    ).toEqualTypeOf<B.Bracket<Error | Other, string>>();
+    expectTypeOf(
+      pipe(
+        errBracket,
+        B.tapTaskEither(() => TE.left<Other, string>(other)),
+      ),
+    ).toEqualTypeOf<B.Bracket<Error | Other, number>>();
+    expectTypeOf(
+      pipe(
+        errBracket,
+        B.filterOrElse(
+          (n: number) => n > 0,
+          () => other,
+        ),
+      ),
+    ).toEqualTypeOf<B.Bracket<Error | Other, number>>();
+    expectTypeOf(
+      B.flatten(B.of<Error, B.Bracket<Other, string>>(otherBracket)),
+    ).toEqualTypeOf<B.Bracket<Error | Other, string>>();
+    expectTypeOf(
+      pipe(B.of<Error, (n: number) => string>(String), B.apSeq(otherNumber)),
+    ).toEqualTypeOf<B.Bracket<Error | Other, string>>();
+  });
+
+  test("filterOrElse narrows with a refinement", () => {
+    const mixed = B.of<Error, number | string>(1);
+    expectTypeOf(
+      pipe(
+        mixed,
+        B.filterOrElse(
+          (x: number | string): x is number => typeof x === "number",
+          () => other,
+        ),
+      ),
+    ).toEqualTypeOf<B.Bracket<Error | Other, number>>();
+  });
+
+  test("fromIO, fromTask and the lifted functions fail with nothing", () => {
+    expectTypeOf(B.fromIO(() => 1)).toEqualTypeOf<B.Bracket<never, number>>();
+    expectTypeOf(B.fromIOK((n: number) => () => n)(1)).toEqualTypeOf<
+      B.Bracket<never, number>
+    >();
+    expectTypeOf(B.fromOption(() => other)).returns.toEqualTypeOf<
+      B.Bracket<Other, unknown>
+    >();
   });
 });

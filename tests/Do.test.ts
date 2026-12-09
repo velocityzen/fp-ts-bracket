@@ -20,7 +20,7 @@ describe("do notation", () => {
     expectRightEither(({ a, b, c }: { a: number; b: number; c: number }) => {
       expect([a, b, c]).toStrictEqual([1, 2, 3]);
     })(result);
-    expect(log.slice(-2)).toStrictEqual(["dispose b", "dispose a"]);
+    expect(log.slice(-2)).toStrictEqual(["release b", "release a"]);
     expect(open.size).toBe(0);
   });
 

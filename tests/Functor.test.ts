@@ -13,7 +13,7 @@ describe("Functor", () => {
     const result = await run(pipe(resource("a", 21), B.map(double)));
 
     expect(result).toStrictEqual(E.right(42));
-    expect(log).toContain("dispose a");
+    expect(log).toContain("release a");
   });
 
   test("map keeps a failed acquisition", async () => {
@@ -64,7 +64,7 @@ describe("Functor", () => {
     expect(await run(B.asUnit(resource("a", 1)))).toStrictEqual(
       E.right(undefined),
     );
-    expect(log).toContain("dispose a");
+    expect(log).toContain("release a");
   });
 
   test("flap applies a held function to a value", async () => {

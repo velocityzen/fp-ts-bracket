@@ -8,8 +8,8 @@ export const sleep = (ms: number) =>
 export interface ResourceOptions {
   /** fails the acquisition with this error */
   readonly acquireError?: string;
-  /** fails the disposal with this error */
-  readonly disposeError?: string;
+  /** fails the release with this error */
+  readonly releaseError?: string;
   /** milliseconds the acquisition takes */
   readonly delay?: number;
 }
@@ -19,7 +19,7 @@ export interface ResourceOptions {
  * can't leak into each other.
  *
  * The log has `acquire <name>` when an acquisition starts, `acquired <name>`
- * or `failed <name>` when it settles, and `dispose <name>` on release.
+ * or `failed <name>` when it settles, and `release <name>` on release.
  */
 export function createResources() {
   const log: Array<string> = [];
@@ -44,10 +44,10 @@ export function createResources() {
       },
       () => async () => {
         open.delete(name);
-        log.push(`dispose ${name}`);
-        return options.disposeError === undefined
+        log.push(`release ${name}`);
+        return options.releaseError === undefined
           ? E.right(undefined)
-          : E.left(options.disposeError);
+          : E.left(options.releaseError);
       },
     );
   }

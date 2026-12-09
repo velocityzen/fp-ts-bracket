@@ -3,15 +3,25 @@
 [![NPM Version](https://img.shields.io/npm/v/fp-ts-bracket.svg?style=flat-square)](https://www.npmjs.com/package/fp-ts-bracket)
 [![NPM Downloads](https://img.shields.io/npm/dt/fp-ts-bracket.svg?style=flat-square)](https://www.npmjs.com/package/fp-ts-bracket)
 
-## Installation
+[fp-ts](https://gcanti.github.io/fp-ts) instances and combinators for
+brackets: resources with a way to acquire them and a way to release them.
+Combine brackets in parallel or in sequence, hand them a function that uses
+the resources, and every resource is released however that ends, whether it
+fails, throws or rejects.
 
-To install the stable version:
+**Upgrading from 0.3?** 1.0.0 releases resources when something throws,
+calls `use` from `of` on every run, starts parallel acquisitions in argument
+order and joins error types. The
+[upgrade guide](https://github.com/velocityzen/fp-ts-bracket/blob/main/UPGRADING.md)
+lists every change and what to do about it.
+
+## Installation
 
 ```
 npm install fp-ts fp-ts-bracket
 ```
 
-`fp-ts` is a peer dependency. Make sure to always have a single version of `fp-ts` installed in your project. Multiple versions are known to cause `tsc` to hang during compilation. You can check the versions currently installed using `npm ls fp-ts` (make sure there's a single version and all the others are marked as `deduped`).
+It needs Node.js 22 or later. `fp-ts` 2.16 or later is a peer dependency. Make sure to always have a single version of `fp-ts` installed in your project. Multiple versions are known to cause `tsc` to hang during compilation. You can check the versions currently installed using `npm ls fp-ts` (make sure there's a single version and all the others are marked as `deduped`).
 
 Import the whole library, or the module on its own (ESM or CommonJS):
 
@@ -20,6 +30,10 @@ import { Bracket as B } from "fp-ts-bracket";
 // or
 import * as B from "fp-ts-bracket/Bracket";
 ```
+
+The module path `fp-ts-bracket/Bracket` needs TypeScript's `moduleResolution`
+set to `node16`, `nodenext` or `bundler`. With the older `node` setting,
+import from the package root.
 
 # Usage
 
@@ -60,7 +74,7 @@ const result = await copy(); // Either<Error, void>
   releases again.
 - **In parallel or in order.** `ap`, `apFirst`, `apSecond`, `apS`,
   `sequenceT`, `sequenceS`, `sequenceArray` and the `traverse*` functions
-  acquire every resource at once. Their `Seq` versions (`apFirstSeq`,
+  start every acquisition at once, in argument order. Their `Seq` versions (`apFirstSeq`,
   `sequenceTSeq`, `traverseSeqArray` and so on), `flatMap` and `bind` acquire
   one after another, each inside the one before.
 - **Release order.** Resources acquired one after another are released in
@@ -82,7 +96,7 @@ const result = await copy(); // Either<Error, void>
   of `use` alone. `orElse` acquires a fallback when the acquisition fails.
 - **Error types join.** `flatMap`, `ap`, `sequenceT` and the rest return a
   `Bracket<E1 | E2, …>`, and `use` adds the error type of the function.
-- **Throws and rejections** in `acquire`, `use`, `dispose` or a `map` or
+- **Throws and rejections** in `acquire`, `use`, `release` or a `map` or
   `flatMap` callback still release every resource, and then the TaskEither
   rejects with the original error. If several throw, the defect of `use` wins;
   after that, parallel combinators keep the first by argument order and
@@ -100,9 +114,12 @@ const result = await copy(); // Either<Error, void>
 
 **Disclaimer**. Based on [fp-ts-bootstrap](https://github.com/Avaq/fp-ts-bootstrap)
 
-- [docs](https://velocityzen.github.io/fp-ts-bracket/), generated from the
-  source with `npm run docs` (docs-ts runs from `tools/docs` with its own
-  TypeScript 5). `tests/examples.test.ts` type-checks and runs the examples.
+- [API reference](https://velocityzen.github.io/fp-ts-bracket/), generated
+  from the source with `npm run docs` by
+  [fp-ts-docs](https://github.com/velocityzen/fp-ts-docs), which also
+  type-checks and runs every example.
+- [Upgrading from 0.3](https://github.com/velocityzen/fp-ts-bracket/blob/main/UPGRADING.md),
+  with every change in 1.0.0 and what to do about it.
 - [fp-ts docs](https://gcanti.github.io/fp-ts)
 - [ecosystem](https://gcanti.github.io/fp-ts/ecosystem/)
 
