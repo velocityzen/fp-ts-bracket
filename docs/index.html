@@ -24,14 +24,26 @@
 <main id="content" class="content"><div class="prose"><h1 id="bracket-monad-for-fp-ts">Bracket Monad for fp-ts</h1>
 <p><a href="https://www.npmjs.com/package/fp-ts-bracket"><img src="https://img.shields.io/npm/v/fp-ts-bracket.svg?style=flat-square" alt="NPM Version"></a>
 <a href="https://www.npmjs.com/package/fp-ts-bracket"><img src="https://img.shields.io/npm/dt/fp-ts-bracket.svg?style=flat-square" alt="NPM Downloads"></a></p>
+<p><a href="https://gcanti.github.io/fp-ts">fp-ts</a> instances and combinators for
+brackets: resources with a way to acquire them and a way to release them.
+Combine brackets in parallel or in sequence, hand them a function that uses
+the resources, and every resource is released however that ends, whether it
+fails, throws or rejects.</p>
+<p><strong>Upgrading from 0.3?</strong> 1.0.0 releases resources when something throws,
+calls <code>use</code> from <code>of</code> on every run, starts parallel acquisitions in argument
+order and joins error types. The
+<a href="https://github.com/velocityzen/fp-ts-bracket/blob/main/UPGRADING.md">upgrade guide</a>
+lists every change and what to do about it.</p>
 <h2 id="installation">Installation</h2>
-<p>To install the stable version:</p>
 <pre class="code"><code>npm install fp<span class="tok-punctuation">-</span>ts fp<span class="tok-punctuation">-</span>ts<span class="tok-punctuation">-</span>bracket</code></pre>
-<p><code>fp-ts</code> is a peer dependency. Make sure to always have a single version of <code>fp-ts</code> installed in your project. Multiple versions are known to cause <code>tsc</code> to hang during compilation. You can check the versions currently installed using <code>npm ls fp-ts</code> (make sure there&#39;s a single version and all the others are marked as <code>deduped</code>).</p>
+<p>It needs Node.js 22 or later. <code>fp-ts</code> 2.16 or later is a peer dependency. Make sure to always have a single version of <code>fp-ts</code> installed in your project. Multiple versions are known to cause <code>tsc</code> to hang during compilation. You can check the versions currently installed using <code>npm ls fp-ts</code> (make sure there&#39;s a single version and all the others are marked as <code>deduped</code>).</p>
 <p>Import the whole library, or the module on its own (ESM or CommonJS):</p>
 <pre class="code" data-language="ts"><code><span class="tok-keyword">import</span> <span class="tok-punctuation">{</span> <span class="tok-type">Bracket</span> <span class="tok-keyword">as</span> <span class="tok-type">B</span> <span class="tok-punctuation">}</span> <span class="tok-keyword">from</span> <span class="tok-string">&quot;fp-ts-bracket&quot;</span><span class="tok-punctuation">;</span>
 <span class="tok-comment">// or</span>
 <span class="tok-keyword">import</span> <span class="tok-punctuation">*</span> <span class="tok-keyword">as</span> <span class="tok-type">B</span> <span class="tok-keyword">from</span> <span class="tok-string">&quot;fp-ts-bracket/Bracket&quot;</span><span class="tok-punctuation">;</span></code></pre>
+<p>The module path <code>fp-ts-bracket/Bracket</code> needs TypeScript&#39;s <code>moduleResolution</code>
+set to <code>node16</code>, <code>nodenext</code> or <code>bundler</code>. With the older <code>node</code> setting,
+import from the package root.</p>
 <h1 id="usage">Usage</h1>
 <p>A <code>Bracket&lt;E, R&gt;</code> is a resource of type <code>R</code>: how to acquire it and how to
 release it, either of which can fail with <code>E</code>. Combine brackets, then hand the
@@ -66,7 +78,7 @@ acquires them, runs the function and releases them, whatever happens.</p>
 releases again.</li>
 <li><strong>In parallel or in order.</strong> <code>ap</code>, <code>apFirst</code>, <code>apSecond</code>, <code>apS</code>,
 <code>sequenceT</code>, <code>sequenceS</code>, <code>sequenceArray</code> and the <code>traverse*</code> functions
-acquire every resource at once. Their <code>Seq</code> versions (<code>apFirstSeq</code>,
+start every acquisition at once, in argument order. Their <code>Seq</code> versions (<code>apFirstSeq</code>,
 <code>sequenceTSeq</code>, <code>traverseSeqArray</code> and so on), <code>flatMap</code> and <code>bind</code> acquire
 one after another, each inside the one before.</li>
 <li><strong>Release order.</strong> Resources acquired one after another are released in
@@ -108,6 +120,8 @@ one per element and copies the array at each, which is quadratic.</li>
 from the source with <code>npm run docs</code> by
 <a href="https://github.com/velocityzen/fp-ts-docs">fp-ts-docs</a>, which also
 type-checks and runs every example.</li>
+<li><a href="https://github.com/velocityzen/fp-ts-bracket/blob/main/UPGRADING.md">Upgrading from 0.3</a>,
+with every change in 1.0.0 and what to do about it.</li>
 <li><a href="https://gcanti.github.io/fp-ts">fp-ts docs</a></li>
 <li><a href="https://gcanti.github.io/fp-ts/ecosystem/">ecosystem</a></li>
 </ul>

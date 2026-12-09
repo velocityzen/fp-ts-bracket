@@ -112,7 +112,7 @@ export type ResourceOf<B extends AnyBracket> = B extends (
  * The error type of a Bracket: what acquiring or releasing it can fail with.
  *
  * @category model
- * @since 0.4.0
+ * @since 1.0.0
  */
 export type ErrorOf<B extends AnyBracket> = B extends (
   use: any,
@@ -128,7 +128,7 @@ export type ErrorOf<B extends AnyBracket> = B extends (
  * `use` threw, or its promise rejected, with `defect`.
  *
  * @category model
- * @since 0.4.0
+ * @since 1.0.0
  */
 export interface Defect {
   readonly _tag: "Defect";
@@ -148,7 +148,7 @@ export interface Defect {
  * always the bracket's own, and it is typed `unknown`.
  *
  * @category model
- * @since 0.4.0
+ * @since 1.0.0
  */
 export type Exit<E = unknown> = E.Either<E, unknown> | Defect;
 
@@ -288,7 +288,7 @@ export const Bracket = <E, R>(
  * })
  *
  * @category constructors
- * @since 0.4.0
+ * @since 1.0.0
  */
 export const BracketExit =
   <E, R>(
@@ -1034,7 +1034,7 @@ export const flatten = <E1, E2, A>(
  * and before `use`.
  *
  * @category sequencing
- * @since 0.4.0
+ * @since 1.0.0
  */
 export const flatMapTaskEither: {
   <A, E2, B>(
@@ -1226,7 +1226,7 @@ export const filterOrElse: {
  * from `use` already have the new type, and pass through untouched.
  *
  * @category error handling
- * @since 0.4.0
+ * @since 1.0.0
  */
 export const mapError: {
   <E, G>(f: (e: E) => G): <A>(self: Bracket<E, A>) => Bracket<G, A>;
@@ -1286,7 +1286,7 @@ export const mapError: {
  * })
  *
  * @category error handling
- * @since 0.4.0
+ * @since 1.0.0
  */
 export const orElse =
   <E1, E2, A>(onLeft: (e: E1) => Bracket<E2, A>) =>
