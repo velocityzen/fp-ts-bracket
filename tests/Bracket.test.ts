@@ -87,6 +87,54 @@ describe("Bracket", () => {
     expect(await run(B.of(42))).toStrictEqual(E.right(42));
   });
 
+  test.each([
+    ["of", () => B.of<string, number>(1)],
+    [
+      "Do",
+      () =>
+        pipe(
+          B.Do,
+          B.let("n", () => 1),
+          B.map(({ n }) => n),
+        ),
+    ],
+    [
+      "map over of",
+      () =>
+        pipe(
+          B.of<string, number>(0),
+          B.map((n) => n + 1),
+        ),
+    ],
+    [
+      "flatMap over of",
+      () =>
+        pipe(
+          B.of<string, number>(0),
+          B.flatMap((n) => B.of(n + 1)),
+        ),
+    ],
+  ])("%s calls use when the TaskEither runs, every time", async (_, build) => {
+    let calls = 0;
+    const task = build()((n) => {
+      calls += 1;
+      return TE.of(n);
+    });
+
+    expect(calls).toBe(0);
+    expect(await task()).toStrictEqual(E.right(1));
+    expect(await task()).toStrictEqual(E.right(1));
+    expect(calls).toBe(2);
+  });
+
+  test("of turns a throw in use into a rejection", async () => {
+    const task = B.of(1)(() => {
+      throw new Error("boom");
+    });
+
+    await expect(task()).rejects.toThrow("boom");
+  });
+
   test("noDispose succeeds with undefined", async () => {
     expect(await B.noDispose()()).toStrictEqual(E.right(undefined));
   });

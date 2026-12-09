@@ -198,7 +198,9 @@ export const use =
  */
 export const Pointed: Pointed2<URI> = {
   URI: URI,
-  of: (x) => (use) => use(x),
+  // calls use when the TaskEither runs, like every other bracket, so each
+  // run calls it again and a throw becomes a rejection
+  of: (x) => (use) => () => attempt(() => use(x)()),
 };
 
 /**
