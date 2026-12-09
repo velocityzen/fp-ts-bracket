@@ -46,3 +46,6 @@ tests/.examples/
 
 # docs-ts leaves these behind when it fails
 docs/examples/
+
+# hegel example database (failing examples replayed on the next run)
+.hegel/
