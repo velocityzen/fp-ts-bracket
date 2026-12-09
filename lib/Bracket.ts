@@ -15,7 +15,6 @@ import * as E from "fp-ts/lib/Either";
 import { FromEither2 } from "fp-ts/lib/FromEither";
 import { FromIO2 } from "fp-ts/lib/FromIO";
 import { FromTask2 } from "fp-ts/lib/FromTask";
-import { pipe } from "fp-ts/lib/function";
 import {
   Functor2,
   bindTo as bindTo_,
@@ -27,7 +26,6 @@ import { Monad2 } from "fp-ts/lib/Monad";
 import { MonadIO2 } from "fp-ts/lib/MonadIO";
 import { MonadTask2 } from "fp-ts/lib/MonadTask";
 import { NaturalTransformation22 } from "fp-ts/lib/NaturalTransformation";
-import * as O from "fp-ts/lib/Option";
 import { Pointed2 } from "fp-ts/lib/Pointed";
 import * as RA from "fp-ts/lib/ReadonlyArray";
 import * as RNEA from "fp-ts/lib/ReadonlyNonEmptyArray";
@@ -129,7 +127,33 @@ const widen = <E, A>(
 ) => bracket as Bracket<E, A>;
 
 /**
- * @category instances
+ * Rejects with what was thrown, unchanged, whether it is an Error or not.
+ */
+const rejectWith = <A>(reason: unknown): Promise<A> =>
+  // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- passes a thrown value through
+  Promise.reject(reason);
+
+/**
+ * Calls `f`, turning a synchronous throw into a rejected promise. `f` builds
+ * and runs a task, so a throw from either step is caught.
+ */
+const attempt = <A>(f: () => Promise<A>): Promise<A> => {
+  try {
+    return f();
+  } catch (error) {
+    return rejectWith(error);
+  }
+};
+
+/**
+ * Builds a Bracket from an acquisition and a disposal.
+ *
+ * Like `TE.bracket`, it disposes the resource once `use` settles, and a
+ * failed disposal replaces the result of `use`. Unlike `TE.bracket`, it
+ * also disposes when `use` throws or its promise rejects, and then rejects
+ * with the original error.
+ *
+ * @category constructors
  * @since 1.0.0
  */
 export const Bracket =
@@ -137,8 +161,27 @@ export const Bracket =
     acquire: TE.TaskEither<E, R>,
     dispose: (resource: R) => TE.TaskEither<E, void>,
   ): Bracket<E, R> =>
-  (use) =>
-    TE.bracket(acquire, use, dispose);
+  <T>(use: (resource: R) => TE.TaskEither<E, T>): TE.TaskEither<E, T> =>
+  () =>
+    attempt(acquire).then((acquired) => {
+      if (E.isLeft(acquired)) {
+        return acquired;
+      }
+
+      const resource = acquired.right;
+      const release = () => attempt(() => dispose(resource)());
+
+      return attempt(() => use(resource)()).then(
+        (result) =>
+          release().then((released) =>
+            E.isLeft(released) ? released : result,
+          ),
+        (error: unknown) => {
+          const rethrow = () => rejectWith<E.Either<E, T>>(error);
+          return release().then(rethrow, rethrow);
+        },
+      );
+    });
 
 /**
  * @category utils
@@ -394,66 +437,109 @@ export const sequenceSSeq: SequenceS = /*#__PURE__*/ sequenceS_(
 // -------------------------------------------------------------------------------------
 // apply in parallel
 // -------------------------------------------------------------------------------------
+
+/**
+ * Acquires every bracket at once and calls `use` once with all the resources,
+ * in input order, after every acquisition has succeeded.
+ *
+ * Each resource is released as soon as the outcome is known: the result of
+ * `use`, or the first acquisition to fail, in which case `use` never runs.
+ * The result is the error of the first bracket, by input order, whose
+ * acquisition or disposal failed, and otherwise the result of `use`; the
+ * same precedence the sequential version gets from nesting. If anything
+ * throws or rejects, every resource is still released and the result
+ * rejects with the first such error, by input order.
+ */
+const allPar =
+  <E, A>(brackets: ReadonlyArray<Bracket<E, A>>): Bracket<E, Array<A>> =>
+  <T>(use: (resources: Array<A>) => TE.TaskEither<E, T>): TE.TaskEither<E, T> =>
+  () => {
+    const count = brackets.length;
+    if (count === 0) {
+      return attempt(() => use([])());
+    }
+
+    const resources = new Array<A>(count);
+    const acquired = new Array<boolean>(count).fill(false);
+    let waiting = count;
+
+    let settled = false;
+    let settle: (outcome: Promise<E.Either<E, T>>) => void = () => undefined;
+    const outcome = new Promise<E.Either<E, T>>((resolve) => {
+      settle = resolve;
+    });
+    // when nothing was acquired no bracket waits on the outcome, so a
+    // rejection must not go unhandled
+    outcome.catch(() => undefined);
+
+    // takes a thunk so that a rejection is only created when it becomes the
+    // outcome; one created and dropped would go unhandled
+    const finish = (result: () => Promise<E.Either<E, T>>) => {
+      if (!settled) {
+        settled = true;
+        settle(result());
+      }
+    };
+
+    const runs = brackets.map((bracket, i) =>
+      attempt(() =>
+        bracket((resource) => () => {
+          resources[i] = resource;
+          acquired[i] = true;
+          waiting -= 1;
+          if (waiting === 0) {
+            finish(() => attempt(() => use(resources)()));
+          }
+          return outcome;
+        })(),
+      ).then(
+        (result) => {
+          if (!acquired[i]) {
+            finish(() => Promise.resolve(result));
+          }
+          return result;
+        },
+        (error: unknown) => {
+          finish(() => rejectWith(error));
+          throw error;
+        },
+      ),
+    );
+
+    return Promise.allSettled(runs).then((results) => {
+      for (const result of results) {
+        if (result.status === "rejected") {
+          return rejectWith<E.Either<E, T>>(result.reason);
+        }
+      }
+
+      return outcome.then((value) => {
+        for (const [i, result] of results.entries()) {
+          if (result.status === "rejected") {
+            continue;
+          }
+          // a bracket's own error: its acquisition failed, or its disposal
+          // replaced the outcome it was handed
+          const own = !acquired[i] || result.value !== value;
+          if (own && E.isLeft(result.value)) {
+            return result.value;
+          }
+        }
+        return value;
+      });
+    });
+  };
+
 /**
  * @category instances
  * @since 1.0.0
  */
 export const ApplyPar: Apply2<URI> = {
   ...Functor,
-  ap:
-    <E, A, B>(fab: Bracket<E, (a: A) => B>, fa: Bracket<E, A>) =>
-    <T>(use: (resource: B) => TE.TaskEither<E, T>): TE.TaskEither<E, T> =>
-    () => {
-      let ab: O.Option<(a: A) => B> = O.none;
-      let a: O.Option<A> = O.none;
-
-      let resolvedFa: O.Option<E.Either<E, T>> = O.none;
-      let resolveFa = (value: E.Either<E, T>) => {
-        resolvedFa = O.some(value);
-      };
-
-      let resolvedFab: O.Option<E.Either<E, T>> = O.none;
-      let resolveFab = (value: E.Either<E, T>) => {
-        resolvedFab = O.some(value);
-      };
-
-      const promiseFa = fa((x) => () => {
-        if (O.isSome(resolvedFa)) {
-          return Promise.resolve(resolvedFa.value);
-        }
-        if (O.isSome(ab)) {
-          return use(ab.value(x))();
-        }
-        return new Promise<E.Either<E, T>>((resolve) => {
-          a = O.some(x);
-          resolveFa = resolve;
-        });
-      })().then((ea) => {
-        resolveFab(ea);
-        return ea;
-      });
-
-      const promiseFab = fab((f) => () => {
-        if (O.isSome(resolvedFab)) {
-          return Promise.resolve(resolvedFab.value);
-        }
-        if (O.isSome(a)) {
-          return use(f(a.value))().then((ret) => {
-            resolveFa(ret);
-            return promiseFa.then((retFa) => pipe(retFa, E.apSecond(ret)));
-          });
-        }
-        return new Promise<E.Either<E, T>>((resolve) => {
-          ab = O.some(f);
-          resolveFab = resolve;
-        });
-      })().then((eab) => {
-        resolveFa(eab);
-        return eab;
-      });
-
-      return Promise.all([promiseFab, promiseFa]).then(([eab]) => eab);
-    },
+  ap: <E, A, B>(fab: Bracket<E, (a: A) => B>, fa: Bracket<E, A>) =>
+    Functor.map(allPar<E, unknown>([fab, fa]), ([f, a]) =>
+      (f as (a: A) => B)(a as A),
+    ),
 };
 
 /**
