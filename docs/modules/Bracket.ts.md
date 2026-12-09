@@ -28,6 +28,7 @@ Added in v1.0.0
   - [tapTask](#taptask)
 - [constructors](#constructors)
   - [Bracket](#bracket)
+  - [BracketExit](#bracketexit)
   - [fromAcquire](#fromacquire)
   - [of](#of)
 - [conversions](#conversions)
@@ -42,6 +43,9 @@ Added in v1.0.0
   - [bind](#bind)
   - [bindTo](#bindto)
   - [let](#let)
+- [error handling](#error-handling)
+  - [mapError](#maperror)
+  - [orElse](#orelse)
 - [instances](#instances)
   - [ApplicativePar](#applicativepar)
   - [ApplicativeSeq](#applicativeseq)
@@ -63,10 +67,13 @@ Added in v1.0.0
   - [map](#map)
 - [model](#model)
   - [Bracket (interface)](#bracket-interface)
+  - [Defect (interface)](#defect-interface)
   - [ErrorOf (type alias)](#errorof-type-alias)
+  - [Exit (type alias)](#exit-type-alias)
   - [ResourceOf (type alias)](#resourceof-type-alias)
 - [sequencing](#sequencing)
   - [flatMap](#flatmap)
+  - [flatMapTaskEither](#flatmaptaskeither)
   - [sequenceS](#sequences)
   - [sequenceSSeq](#sequencesseq)
   - [sequenceT](#sequencet)
@@ -248,6 +255,48 @@ void shout(connection('db'))().then((result) => {
 
 Added in v1.0.0
 
+## BracketExit
+
+Builds a Bracket whose release sees how `use` ended: with the Either it
+returned, or a `Defect` if it threw or its promise rejected. That lets a
+transaction commit or roll back, and a release that fails after `use`
+failed return a Right to keep the error of `use`.
+
+Otherwise it behaves like `Bracket`: a failed release replaces the result
+of `use`, and after a defect the TaskEither rejects with the original
+error.
+
+**Signature**
+
+```ts
+export declare const BracketExit: <E, R>(
+  acquire: TE.TaskEither<E, R>,
+  release: (resource: R, exit: Exit<E>) => TE.TaskEither<E, void>
+) => Bracket<E, R>
+```
+
+**Example**
+
+```ts
+import { Bracket as B } from 'fp-ts-bracket'
+import * as E from 'fp-ts/Either'
+import * as TE from 'fp-ts/TaskEither'
+
+const log: Array<string> = []
+const transaction = B.BracketExit<string, string>(TE.right('tx'), (tx, exit) =>
+  TE.fromIO(() => {
+    log.push(exit._tag === 'Right' ? `commit ${tx}` : `rollback ${tx}`)
+  })
+)
+
+void transaction(() => TE.left('constraint violated'))().then((result) => {
+  assert.deepStrictEqual(result, E.left('constraint violated'))
+  assert.deepStrictEqual(log, ['rollback tx'])
+})
+```
+
+Added in v0.4.0
+
 ## fromAcquire
 
 alias for fromTaskEither
@@ -379,6 +428,59 @@ export declare const let: <N, A, B>(
 ```
 
 Added in v1.0.0
+
+# error handling
+
+## mapError
+
+Maps the errors of the bracket's own acquisitions and releases. Errors
+from `use` already have the new type, and pass through untouched.
+
+**Signature**
+
+```ts
+export declare const mapError: <E, G>(f: (e: E) => G) => <A>(fa: Bracket<E, A>) => Bracket<G, A>
+```
+
+Added in v0.4.0
+
+## orElse
+
+Acquires `onLeft(e)` instead when the bracket fails with `e` before `use`
+runs: when its acquisition fails, or for brackets combined in parallel or
+in sequence, when any of theirs does. Once `use` has run, nothing is
+acquired again, so a release that fails still fails with `E1`.
+
+**Signature**
+
+```ts
+export declare const orElse: <E1, E2, A>(
+  onLeft: (e: E1) => Bracket<E2, A>
+) => (fa: Bracket<E1, A>) => Bracket<E1 | E2, A>
+```
+
+**Example**
+
+```ts
+import { Bracket as B } from 'fp-ts-bracket'
+import * as E from 'fp-ts/Either'
+import { pipe } from 'fp-ts/function'
+import * as TE from 'fp-ts/TaskEither'
+
+const connect = (host: string) =>
+  B.Bracket<string, string>(host === 'primary' ? TE.left('primary is down') : TE.right(host), () => TE.right(undefined))
+
+const connection = pipe(
+  connect('primary'),
+  B.orElse(() => connect('replica'))
+)
+
+void connection((host) => TE.right(`connected to ${host}`))().then((result) => {
+  assert.deepStrictEqual(result, E.right('connected to replica'))
+})
+```
+
+Added in v0.4.0
 
 # instances
 
@@ -586,6 +688,21 @@ export interface Bracket<E, R> {
 
 Added in v1.0.0
 
+## Defect (interface)
+
+`use` threw, or its promise rejected, with `defect`.
+
+**Signature**
+
+```ts
+export interface Defect {
+  readonly _tag: 'Defect'
+  readonly defect: unknown
+}
+```
+
+Added in v0.4.0
+
 ## ErrorOf (type alias)
 
 The error type of a Bracket: what acquiring or disposing it can fail with.
@@ -598,6 +715,19 @@ export type ErrorOf<B extends AnyBracket> = B extends (use: any) => TE.TaskEithe
   : B extends (use: any) => TE.TaskEither<infer E, any>
   ? E
   : never
+```
+
+Added in v0.4.0
+
+## Exit (type alias)
+
+How `use` ended, as a `BracketExit` release sees it: the Either it returned,
+or a `Defect` if it threw or its promise rejected.
+
+**Signature**
+
+```ts
+export type Exit<E> = E.Either<E, unknown> | Defect
 ```
 
 Added in v0.4.0
@@ -665,6 +795,21 @@ void transaction((tx) => TE.right(tx))().then((result) => {
 ```
 
 Added in v1.0.0
+
+## flatMapTaskEither
+
+Maps the resource through a TaskEither, which runs after the acquisition
+and before `use`.
+
+**Signature**
+
+```ts
+export declare const flatMapTaskEither: <A, E2, B>(
+  f: (a: A) => TE.TaskEither<E2, B>
+) => <E1>(ma: Bracket<E1, A>) => Bracket<E2 | E1, B>
+```
+
+Added in v0.4.0
 
 ## sequenceS
 

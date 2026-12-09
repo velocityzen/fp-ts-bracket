@@ -167,4 +167,30 @@ describe("combinators join error types", () => {
       ),
     ).toEqualTypeOf<B.Bracket<Error, ReadonlyArray<number>>>();
   });
+
+  test("error handling", () => {
+    expectTypeOf(
+      pipe(
+        errBracket,
+        B.mapError(() => "mapped" as const),
+      ),
+    ).toEqualTypeOf<B.Bracket<"mapped", number>>();
+    expectTypeOf(
+      pipe(
+        errBracket,
+        B.orElse(() => B.of<Other, number>(0)),
+      ),
+    ).toEqualTypeOf<B.Bracket<Error | Other, number>>();
+    expectTypeOf(
+      pipe(
+        errBracket,
+        B.flatMapTaskEither((n) => TE.right<Other, string>(String(n))),
+      ),
+    ).toEqualTypeOf<B.Bracket<Error | Other, string>>();
+    expectTypeOf(
+      B.BracketExit<Error, number>(TE.right(1), (_, exit) =>
+        exit._tag === "Defect" ? TE.right(undefined) : TE.right(undefined),
+      ),
+    ).toEqualTypeOf<B.Bracket<Error, number>>();
+  });
 });

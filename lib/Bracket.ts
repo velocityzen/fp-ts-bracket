@@ -116,6 +116,26 @@ export type ErrorOf<B extends AnyBracket> = B extends (
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
 /**
+ * `use` threw, or its promise rejected, with `defect`.
+ *
+ * @category model
+ * @since 0.4.0
+ */
+export interface Defect {
+  readonly _tag: "Defect";
+  readonly defect: unknown;
+}
+
+/**
+ * How `use` ended, as a `BracketExit` release sees it: the Either it returned,
+ * or a `Defect` if it threw or its promise rejected.
+ *
+ * @category model
+ * @since 0.4.0
+ */
+export type Exit<E> = E.Either<E, unknown> | Defect;
+
+/**
  * Treats a bracket that fails with `E1` as one that fails with `E1 | E2`.
  *
  * Every bracket this module builds hands the errors of `use` through
@@ -181,10 +201,45 @@ const attempt = <A>(f: () => Promise<A>): Promise<A> => {
  * @category constructors
  * @since 1.0.0
  */
-export const Bracket =
+export const Bracket = <E, R>(
+  acquire: TE.TaskEither<E, R>,
+  dispose: (resource: R) => TE.TaskEither<E, void>,
+): Bracket<E, R> => BracketExit(acquire, (resource) => dispose(resource));
+
+/**
+ * Builds a Bracket whose release sees how `use` ended: with the Either it
+ * returned, or a `Defect` if it threw or its promise rejected. That lets a
+ * transaction commit or roll back, and a release that fails after `use`
+ * failed return a Right to keep the error of `use`.
+ *
+ * Otherwise it behaves like `Bracket`: a failed release replaces the result
+ * of `use`, and after a defect the TaskEither rejects with the original
+ * error.
+ *
+ * @example
+ * import { Bracket as B } from 'fp-ts-bracket'
+ * import * as E from 'fp-ts/Either'
+ * import * as TE from 'fp-ts/TaskEither'
+ *
+ * const log: Array<string> = []
+ * const transaction = B.BracketExit<string, string>(TE.right('tx'), (tx, exit) =>
+ *   TE.fromIO(() => {
+ *     log.push(exit._tag === 'Right' ? `commit ${tx}` : `rollback ${tx}`)
+ *   }),
+ * )
+ *
+ * void transaction(() => TE.left('constraint violated'))().then((result) => {
+ *   assert.deepStrictEqual(result, E.left('constraint violated'))
+ *   assert.deepStrictEqual(log, ['rollback tx'])
+ * })
+ *
+ * @category constructors
+ * @since 0.4.0
+ */
+export const BracketExit =
   <E, R>(
     acquire: TE.TaskEither<E, R>,
-    dispose: (resource: R) => TE.TaskEither<E, void>,
+    release: (resource: R, exit: Exit<E>) => TE.TaskEither<E, void>,
   ): Bracket<E, R> =>
   <T>(use: (resource: R) => TE.TaskEither<E, T>): TE.TaskEither<E, T> =>
   () =>
@@ -194,16 +249,19 @@ export const Bracket =
       }
 
       const resource = acquired.right;
-      const release = () => attempt(() => dispose(resource)());
 
       return attempt(() => use(resource)()).then(
         (result) =>
-          release().then((released) =>
+          attempt(() => release(resource, result)()).then((released) =>
             E.isLeft(released) ? released : result,
           ),
         (error: unknown) => {
           const rethrow = () => rejectWith<E.Either<E, T>>(error);
-          return release().then(rethrow, rethrow);
+          const exit: Defect = { _tag: "Defect", defect: error };
+          return attempt(() => release(resource, exit)()).then(
+            rethrow,
+            rethrow,
+          );
         },
       );
     });
@@ -757,6 +815,18 @@ export const flatMap =
   <E1>(ma: Bracket<E1, A>): Bracket<E1 | E2, B> =>
     Chain.chain(widen<E1 | E2, A>(ma), (a) => widen<E1 | E2, B>(f(a)));
 
+/**
+ * Maps the resource through a TaskEither, which runs after the acquisition
+ * and before `use`.
+ *
+ * @category sequencing
+ * @since 0.4.0
+ */
+export const flatMapTaskEither =
+  <A, E2, B>(f: (a: A) => TE.TaskEither<E2, B>) =>
+  <E1>(ma: Bracket<E1, A>): Bracket<E1 | E2, B> =>
+    flatMap((a: A) => fromTaskEither(f(a)))(ma);
+
 const tapChain = /*#__PURE__*/ tap_(Chain);
 
 /**
@@ -814,6 +884,85 @@ export const tapTask: {
   <A, _>(f: (a: A) => T.Task<_>): <E>(self: Bracket<E, A>) => Bracket<E, A>;
   <E, A, _>(self: Bracket<E, A>, f: (a: A) => T.Task<_>): Bracket<E, A>;
 } = /*#__PURE__*/ dual(2, tapTask_(FromTask, Chain));
+
+// -------------------------------------------------------------------------------------
+// error handling
+// -------------------------------------------------------------------------------------
+
+/** An error from `use`, wrapped so that it can pass a bracket untouched. */
+class UseError<E> {
+  constructor(readonly error: E) {}
+}
+
+/**
+ * Maps the errors of the bracket's own acquisitions and releases. Errors
+ * from `use` already have the new type, and pass through untouched.
+ *
+ * @category error handling
+ * @since 0.4.0
+ */
+export const mapError =
+  <E, G>(f: (e: E) => G) =>
+  <A>(fa: Bracket<E, A>): Bracket<G, A> =>
+  <T>(use: (a: A) => TE.TaskEither<G, T>): TE.TaskEither<G, T> =>
+  () =>
+    widen<E | UseError<G>, A>(fa)((a) =>
+      TE.mapLeft((g: G) => new UseError(g))(use(a)),
+    )().then((result) =>
+      E.isRight(result)
+        ? result
+        : E.left(
+            result.left instanceof UseError
+              ? result.left.error
+              : f(result.left),
+          ),
+    );
+
+/**
+ * Acquires `onLeft(e)` instead when the bracket fails with `e` before `use`
+ * runs: when its acquisition fails, or for brackets combined in parallel or
+ * in sequence, when any of theirs does. Once `use` has run, nothing is
+ * acquired again, so a release that fails still fails with `E1`.
+ *
+ * @example
+ * import { Bracket as B } from 'fp-ts-bracket'
+ * import * as E from 'fp-ts/Either'
+ * import { pipe } from 'fp-ts/function'
+ * import * as TE from 'fp-ts/TaskEither'
+ *
+ * const connect = (host: string) =>
+ *   B.Bracket<string, string>(
+ *     host === 'primary' ? TE.left('primary is down') : TE.right(host),
+ *     () => TE.right(undefined),
+ *   )
+ *
+ * const connection = pipe(
+ *   connect('primary'),
+ *   B.orElse(() => connect('replica')),
+ * )
+ *
+ * void connection((host) => TE.right(`connected to ${host}`))().then((result) => {
+ *   assert.deepStrictEqual(result, E.right('connected to replica'))
+ * })
+ *
+ * @category error handling
+ * @since 0.4.0
+ */
+export const orElse =
+  <E1, E2, A>(onLeft: (e: E1) => Bracket<E2, A>) =>
+  (fa: Bracket<E1, A>): Bracket<E1 | E2, A> =>
+  <T>(use: (a: A) => TE.TaskEither<E1 | E2, T>): TE.TaskEither<E1 | E2, T> =>
+  () => {
+    let used = false;
+    return widen<E1 | E2, A>(fa)((a) => {
+      used = true;
+      return use(a);
+    })().then((result) =>
+      E.isRight(result) || used
+        ? result
+        : widen<E1 | E2, A>(onLeft(result.left as E1))(use)(),
+    );
+  };
 
 // -------------------------------------------------------------------------------------
 // do notation

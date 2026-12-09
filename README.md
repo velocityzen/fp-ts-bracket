@@ -72,6 +72,11 @@ const result = await copy(); // Either<Error, void>
 - **Errors.** A failed acquisition or release takes the place of what `use`
   returned. When several fail, the result is the error of the first one in
   argument order, both in parallel and in sequence.
+- **Releases that need the outcome**, to commit or roll back a transaction
+  or to keep the error of `use` over their own, come from `BracketExit`,
+  whose release also gets how `use` ended.
+- **Recovering.** `mapError` maps the bracket's own errors and leaves those
+  of `use` alone. `orElse` acquires a fallback when the acquisition fails.
 - **Error types join.** `flatMap`, `ap`, `sequenceT` and the rest return a
   `Bracket<E1 | E2, …>`, and `use` adds the error type of the function.
 - **Throws and rejections** in `acquire`, `use`, `dispose` or a `map` or
