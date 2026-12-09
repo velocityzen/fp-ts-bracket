@@ -39,7 +39,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "docs": "npx docs-ts",
+    "docs": "npm ci --prefix tools/docs --no-audit --no-fund && npm exec --prefix tools/docs -- docs-ts",
     "prebuild": "rimraf ./build",
     "build": "rimraf build && run-p build:*",
     "postbuild": "node -e \"const fs = require('fs'); fs.writeFileSync('build/cjs/package.json', JSON.stringify({ type: 'commonjs' })); fs.writeFileSync('build/esm/package.json', JSON.stringify({ type: 'module' }))\"",

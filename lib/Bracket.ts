@@ -153,6 +153,31 @@ const attempt = <A>(f: () => Promise<A>): Promise<A> => {
  * also disposes when `use` throws or its promise rejects, and then rejects
  * with the original error.
  *
+ * @example
+ * import { Bracket as B } from 'fp-ts-bracket'
+ * import * as E from 'fp-ts/Either'
+ * import * as TE from 'fp-ts/TaskEither'
+ *
+ * const log: Array<string> = []
+ * const connection = (name: string) =>
+ *   B.Bracket(
+ *     TE.fromIO(() => {
+ *       log.push(`open ${name}`)
+ *       return name
+ *     }),
+ *     (c) =>
+ *       TE.fromIO(() => {
+ *         log.push(`close ${c}`)
+ *       }),
+ *   )
+ *
+ * const shout = B.use((c: string) => TE.right(c.toUpperCase()))
+ *
+ * void shout(connection('db'))().then((result) => {
+ *   assert.deepStrictEqual(result, E.right('DB'))
+ *   assert.deepStrictEqual(log, ['open db', 'close db'])
+ * })
+ *
  * @category constructors
  * @since 1.0.0
  */
@@ -184,6 +209,10 @@ export const Bracket =
     });
 
 /**
+ * Runs a function with the resource and returns a TaskEither that acquires
+ * it, calls the function and releases it. The function may fail with its own
+ * error type, which joins the bracket's.
+ *
  * @category utils
  * @since 1.0.0
  */
@@ -421,6 +450,34 @@ export const apFirstSeq: ApFirst = /*#__PURE__*/ apFirstWith(ApplySeq);
 export const apSecondSeq: ApSecond = /*#__PURE__*/ apSecondWith(ApplySeq);
 
 /**
+ * Combines brackets into one whose resource is a tuple. It acquires them one
+ * after another, in argument order, and releases them in reverse.
+ *
+ * @example
+ * import { Bracket as B } from 'fp-ts-bracket'
+ * import * as E from 'fp-ts/Either'
+ * import * as TE from 'fp-ts/TaskEither'
+ *
+ * const log: Array<string> = []
+ * const resource = (name: string) =>
+ *   B.Bracket(
+ *     TE.fromIO(() => {
+ *       log.push(`acquire ${name}`)
+ *       return name
+ *     }),
+ *     () =>
+ *       TE.fromIO(() => {
+ *         log.push(`release ${name}`)
+ *       }),
+ *   )
+ *
+ * const both = B.sequenceTSeq(resource('a'), resource('b'))
+ *
+ * void both(([a, b]) => TE.right(a + b))().then((result) => {
+ *   assert.deepStrictEqual(result, E.right('ab'))
+ *   assert.deepStrictEqual(log, ['acquire a', 'acquire b', 'release b', 'release a'])
+ * })
+ *
  * @category sequencing
  * @since 1.0.0
  */
@@ -572,6 +629,33 @@ export const apFirst: ApFirst = /*#__PURE__*/ apFirstWith(ApplyPar);
 export const apSecond: ApSecond = /*#__PURE__*/ apSecondWith(ApplyPar);
 
 /**
+ * Combines brackets into one whose resource is a tuple. It acquires them all
+ * at once, calls `use` once every acquisition has succeeded and then releases
+ * them all. If an acquisition fails, `use` doesn't run and the ones that were
+ * acquired are released. The error is the first one in argument order.
+ *
+ * @example
+ * import { Bracket as B } from 'fp-ts-bracket'
+ * import * as E from 'fp-ts/Either'
+ * import * as TE from 'fp-ts/TaskEither'
+ *
+ * const released: Array<string> = []
+ * const resource = (name: string, available: boolean) =>
+ *   B.Bracket<string, string>(
+ *     available ? TE.right(name) : TE.left(`${name} is busy`),
+ *     () =>
+ *       TE.fromIO(() => {
+ *         released.push(name)
+ *       }),
+ *   )
+ *
+ * const all = B.sequenceT(resource('a', true), resource('b', false), resource('c', true))
+ *
+ * void all(() => TE.right('never runs'))().then((result) => {
+ *   assert.deepStrictEqual(result, E.left('b is busy'))
+ *   assert.deepStrictEqual(released.sort(), ['a', 'c'])
+ * })
+ *
  * @category sequencing
  * @since 1.0.0
  */
@@ -628,6 +712,43 @@ export const MonadTask: MonadTask2<URI> = {
 };
 
 /**
+ * Acquires a resource that depends on another one. The inner resource is
+ * released first.
+ *
+ * @example
+ * import { Bracket as B } from 'fp-ts-bracket'
+ * import * as E from 'fp-ts/Either'
+ * import { pipe } from 'fp-ts/function'
+ * import * as TE from 'fp-ts/TaskEither'
+ *
+ * const log: Array<string> = []
+ * const resource = (name: string) =>
+ *   B.Bracket(
+ *     TE.fromIO(() => {
+ *       log.push(`open ${name}`)
+ *       return name
+ *     }),
+ *     () =>
+ *       TE.fromIO(() => {
+ *         log.push(`close ${name}`)
+ *       }),
+ *   )
+ *
+ * const transaction = pipe(
+ *   resource('connection'),
+ *   B.flatMap((connection) => resource(`transaction on ${connection}`)),
+ * )
+ *
+ * void transaction((tx) => TE.right(tx))().then((result) => {
+ *   assert.deepStrictEqual(result, E.right('transaction on connection'))
+ *   assert.deepStrictEqual(log, [
+ *     'open connection',
+ *     'open transaction on connection',
+ *     'close transaction on connection',
+ *     'close connection',
+ *   ])
+ * })
+ *
  * @category sequencing
  * @since 1.0.0
  */
@@ -822,7 +943,34 @@ export const traverseReadonlyArrayWithIndex =
     allPar(as.map((a, i) => f(i, a)));
 
 /**
- * Equivalent to `ReadonlyArray#traverse(ApplicativePar)`.
+ * Acquires a resource for every element at once and calls `use` with all of
+ * them, in input order. Equivalent to `ReadonlyArray#traverse(ApplicativePar)`.
+ *
+ * @example
+ * import { Bracket as B } from 'fp-ts-bracket'
+ * import * as E from 'fp-ts/Either'
+ * import { pipe } from 'fp-ts/function'
+ * import * as TE from 'fp-ts/TaskEither'
+ *
+ * const open: Set<number> = new Set()
+ * const port = (n: number) =>
+ *   B.Bracket(
+ *     TE.fromIO(() => {
+ *       open.add(n)
+ *       return n
+ *     }),
+ *     () =>
+ *       TE.fromIO(() => {
+ *         open.delete(n)
+ *       }),
+ *   )
+ *
+ * const ports = pipe([8080, 8081, 8082], B.traverseArray(port))
+ *
+ * void ports((ns) => TE.right(ns.length))().then((result) => {
+ *   assert.deepStrictEqual(result, E.right(3))
+ *   assert.deepStrictEqual(open.size, 0)
+ * })
  *
  * @category traversing
  * @since 1.0.0

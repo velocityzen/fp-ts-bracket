@@ -40,3 +40,9 @@ yarn-error.log*
 dist/
 build/
 .npmrc
+
+# @example blocks written out by tests/examples.test.ts
+tests/.examples/
+
+# docs-ts leaves these behind when it fails
+docs/examples/
