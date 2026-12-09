@@ -255,9 +255,7 @@ describe("parallel and sequential acquisition", () => {
 
   test("ap is the data-last ApplyPar.ap", async () => {
     const { resource } = createResources();
-    const result = await run(
-      pipe(B.of<string, (n: number) => number>(double), B.ap(resource("a", 4))),
-    );
+    const result = await run(pipe(B.of(double), B.ap(resource("a", 4))));
 
     expect(result).toStrictEqual(E.right(8));
   });

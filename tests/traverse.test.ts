@@ -62,7 +62,7 @@ describe.each(traversals)("$name traversals", (t) => {
     let used: unknown;
     const result = await pipe(
       [] as Array<number>,
-      t.traverseArray((n) => B.of<string, number>(n)),
+      t.traverseArray((n) => B.of(n)),
     )((values) => {
       used = values;
       return TE.of("empty");

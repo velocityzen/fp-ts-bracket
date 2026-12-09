@@ -79,7 +79,7 @@ describe("Monad laws", () => {
   test("left identity", async () => {
     const left = await observe(({ resource }) =>
       pipe(
-        B.of<string, number>(1),
+        B.of(1),
         B.flatMap((n) => resource("f", n + 1)),
       ),
     );
@@ -90,10 +90,7 @@ describe("Monad laws", () => {
 
   test("right identity", async () => {
     const left = await observe(({ resource }) =>
-      pipe(
-        resource("a", 1),
-        B.flatMap((n) => B.of<string, number>(n)),
-      ),
+      pipe(resource("a", 1), B.flatMap(B.of)),
     );
     const right = await observe(({ resource }) => resource("a", 1));
 
@@ -138,9 +135,7 @@ describe("tap", () => {
     expect(dataLast).toStrictEqual(E.right(1));
     expect(log.slice(-2)).toStrictEqual(["dispose b", "dispose a"]);
 
-    const dataFirst = await run(
-      B.tap(resource("a", 2), () => B.of<string, string>("x")),
-    );
+    const dataFirst = await run(B.tap(resource("a", 2), () => B.of("x")));
     expect(dataFirst).toStrictEqual(E.right(2));
   });
 

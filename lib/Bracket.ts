@@ -3,14 +3,10 @@
  *
  * @since 1.0.0
  */
-/* eslint-disable  @typescript-eslint/no-explicit-any */
-
 import { Applicative2 } from "fp-ts/lib/Applicative";
 import {
   Apply2,
-  apFirst as apFirst_,
   apS as apS_,
-  apSecond as apSecond_,
   sequenceS as sequenceS_,
   sequenceT as sequenceT_,
 } from "fp-ts/lib/Apply";
@@ -66,25 +62,71 @@ declare module "fp-ts/HKT" {
 }
 
 /**
- * @category model
- * @since 1.0.0
- */
-export type Bracket<E, R> = <T>(
-  use: (resource: R) => TE.TaskEither<E, T>,
-) => TE.TaskEither<E, T>;
-
-/**
- * Utility type for extraction Resource type from Bracket
+ * A resource of type `R` whose acquisition or disposal can fail with `E`.
+ * Give it a `use` function and it returns a TaskEither that acquires the
+ * resource, runs `use` with it and disposes it.
+ *
+ * `E` is invariant: it types both what `use` may fail with and what the
+ * result fails with, so TypeScript checks it in both directions. The
+ * combinators join error types for you (`flatMap`, `ap`, `sequenceT` and the
+ * rest return `Bracket<E1 | E2, …>`), and `use` lets the function add its own.
  *
  * @category model
  * @since 1.0.0
  */
-export type ResourceOf<B extends Bracket<any, any> | Bracket<never, any>> =
-  B extends Bracket<any, infer R>
-    ? R
-    : B extends Bracket<never, infer R>
-      ? R
-      : never;
+export interface Bracket<E, R> {
+  <T>(use: (resource: R) => TE.TaskEither<E, T>): TE.TaskEither<E, T>;
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any -- `any` stands for every resource type */
+
+/**
+ * A supertype of every Bracket. It is structural rather than
+ * `Bracket<any, any>` because `any` isn't assignable to `never`, and because
+ * a Bracket-typed constraint would make `of` inside the argument infer `any`.
+ */
+type AnyBracket = (
+  use: (resource: any) => TE.TaskEither<never, never>,
+) => TE.TaskEither<unknown, unknown>;
+
+/**
+ * The resource type of a Bracket.
+ *
+ * @category model
+ * @since 1.0.0
+ */
+export type ResourceOf<B extends AnyBracket> = B extends (
+  use: (resource: infer R) => any,
+) => any
+  ? R
+  : never;
+
+/**
+ * The error type of a Bracket: what acquiring or disposing it can fail with.
+ *
+ * @category model
+ * @since 0.4.0
+ */
+export type ErrorOf<B extends AnyBracket> = B extends (
+  use: any,
+) => TE.TaskEither<never, any>
+  ? never
+  : B extends (use: any) => TE.TaskEither<infer E, any>
+    ? E
+    : never;
+
+/* eslint-enable @typescript-eslint/no-explicit-any */
+
+/**
+ * Treats a bracket that fails with `E1` as one that fails with `E1 | E2`.
+ *
+ * Every bracket this module builds hands the errors of `use` through
+ * untouched, so widening is safe even though the type is invariant.
+ */
+const widen = <E, A>(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any error type
+  bracket: Bracket<any, A>,
+) => bracket as Bracket<E, A>;
 
 /**
  * @category instances
@@ -103,9 +145,9 @@ export const Bracket =
  * @since 1.0.0
  */
 export const use =
-  <E, R, T>(use: (r: R) => TE.TaskEither<E, T>) =>
-  (bracket: Bracket<E, R>) =>
-    bracket(use);
+  <R, E2, T>(f: (resource: R) => TE.TaskEither<E2, T>) =>
+  <E1>(bracket: Bracket<E1, R>): TE.TaskEither<E1 | E2, T> =>
+    widen<E1 | E2, R>(bracket)(f);
 
 /**
  * @category instances
@@ -237,6 +279,66 @@ export const flap = flap_(Functor);
  */
 export const asUnit = asUnit_(Functor);
 
+type ApFirst = <E2, B>(
+  second: Bracket<E2, B>,
+) => <E1, A>(first: Bracket<E1, A>) => Bracket<E1 | E2, A>;
+
+type ApSecond = <E2, B>(
+  second: Bracket<E2, B>,
+) => <E1, A>(first: Bracket<E1, A>) => Bracket<E1 | E2, B>;
+
+type ApS = <N extends string, A, E2, B>(
+  name: Exclude<N, keyof A>,
+  fb: Bracket<E2, B>,
+) => <E1>(
+  fa: Bracket<E1, A>,
+) => Bracket<
+  E1 | E2,
+  { readonly [K in keyof A | N]: K extends keyof A ? A[K] : B }
+>;
+
+type EnforceNonEmptyRecord<R> = keyof R extends never ? never : R;
+
+type ResourcesOf<T> = {
+  -readonly [K in keyof T]: T[K] extends AnyBracket ? ResourceOf<T[K]> : never;
+};
+
+type SequenceT = <T extends ReadonlyArray<AnyBracket>>(
+  ...t: T & { readonly 0: AnyBracket }
+) => Bracket<ErrorOf<T[number]>, ResourcesOf<T>>;
+
+type SequenceS = <NER extends Readonly<Record<string, AnyBracket>>>(
+  r: EnforceNonEmptyRecord<NER>,
+) => Bracket<ErrorOf<NER[keyof NER]>, ResourcesOf<NER>>;
+
+const apFirstWith =
+  (F: Apply2<URI>): ApFirst =>
+  <E2, B>(second: Bracket<E2, B>) =>
+  <E1, A>(first: Bracket<E1, A>) =>
+    F.ap(
+      F.map(widen<E1 | E2, A>(first), (a) => (_: B) => a),
+      widen<E1 | E2, B>(second),
+    );
+
+const apSecondWith =
+  (F: Apply2<URI>): ApSecond =>
+  <E2, B>(second: Bracket<E2, B>) =>
+  <E1, A>(first: Bracket<E1, A>) =>
+    F.ap(
+      F.map(widen<E1 | E2, A>(first), () => (b: B) => b),
+      widen<E1 | E2, B>(second),
+    );
+
+const apSWith = (F: Apply2<URI>): ApS => {
+  const apSF = apS_(F);
+  return <N extends string, A, E2, B>(
+      name: Exclude<N, keyof A>,
+      fb: Bracket<E2, B>,
+    ) =>
+    <E1>(fa: Bracket<E1, A>) =>
+      apSF(name, widen<E1 | E2, B>(fb))(widen<E1 | E2, A>(fa));
+};
+
 // -------------------------------------------------------------------------------------
 // apply in sequence
 // -------------------------------------------------------------------------------------
@@ -265,25 +367,29 @@ export const ApplicativeSeq: Applicative2<URI> = {
  * @category apply
  * @since 1.0.0
  */
-export const apFirstSeq = apFirst_(ApplySeq);
+export const apFirstSeq: ApFirst = /*#__PURE__*/ apFirstWith(ApplySeq);
 
 /**
  * @category apply
  * @since 1.0.0
  */
-export const apSecondSeq = apSecond_(ApplySeq);
+export const apSecondSeq: ApSecond = /*#__PURE__*/ apSecondWith(ApplySeq);
 
 /**
  * @category sequencing
  * @since 1.0.0
  */
-export const sequenceTSeq = sequenceT_(ApplySeq);
+export const sequenceTSeq: SequenceT = /*#__PURE__*/ sequenceT_(
+  ApplySeq,
+) as unknown as SequenceT;
 
 /**
  * @category sequencing
  * @since 1.0.0
  */
-export const sequenceSSeq = sequenceS_(ApplySeq);
+export const sequenceSSeq: SequenceS = /*#__PURE__*/ sequenceS_(
+  ApplySeq,
+) as unknown as SequenceS;
 
 // -------------------------------------------------------------------------------------
 // apply in parallel
@@ -361,33 +467,37 @@ export const ApplicativePar: Applicative2<URI> = { ...Pointed, ...ApplyPar };
  * @since 1.0.0
  */
 export const ap =
-  <E, A>(fa: Bracket<E, A>) =>
-  <B>(fab: Bracket<E, (a: A) => B>) =>
-    ApplyPar.ap(fab, fa);
+  <E2, A>(fa: Bracket<E2, A>) =>
+  <E1, B>(fab: Bracket<E1, (a: A) => B>): Bracket<E1 | E2, B> =>
+    ApplyPar.ap(widen<E1 | E2, (a: A) => B>(fab), widen<E1 | E2, A>(fa));
 
 /**
  * @category apply
  * @since 1.0.0
  */
-export const apFirst = apFirst_(ApplyPar);
+export const apFirst: ApFirst = /*#__PURE__*/ apFirstWith(ApplyPar);
 
 /**
  * @category apply
  * @since 1.0.0
  */
-export const apSecond = apSecond_(ApplyPar);
+export const apSecond: ApSecond = /*#__PURE__*/ apSecondWith(ApplyPar);
 
 /**
  * @category sequencing
  * @since 1.0.0
  */
-export const sequenceT = sequenceT_(ApplyPar);
+export const sequenceT: SequenceT = /*#__PURE__*/ sequenceT_(
+  ApplyPar,
+) as unknown as SequenceT;
 
 /**
  * @category sequencing
  * @since 1.0.0
  */
-export const sequenceS = sequenceS_(ApplyPar);
+export const sequenceS: SequenceS = /*#__PURE__*/ sequenceS_(
+  ApplyPar,
+) as unknown as SequenceS;
 
 // -------------------------------------------------------------------------------------
 // monad
@@ -434,9 +544,11 @@ export const MonadTask: MonadTask2<URI> = {
  * @since 1.0.0
  */
 export const flatMap =
-  <E, A, B>(f: (a: A) => Bracket<E, B>) =>
-  (fa: Bracket<E, A>) =>
-    Chain.chain(fa, f);
+  <A, E2, B>(f: (a: A) => Bracket<E2, B>) =>
+  <E1>(ma: Bracket<E1, A>): Bracket<E1 | E2, B> =>
+    Chain.chain(widen<E1 | E2, A>(ma), (a) => widen<E1 | E2, B>(f(a)));
+
+const tapChain = /*#__PURE__*/ tap_(Chain);
 
 /**
  * Composes computations in sequence, using the return value of one computation to determine the next computation and
@@ -446,9 +558,21 @@ export const flatMap =
  * @since 1.0.0
  */
 export const tap: {
-  <A, E, _>(self: Bracket<E, A>, f: (a: A) => Bracket<E, _>): Bracket<E, A>;
-  <A, E, _>(f: (a: A) => Bracket<E, _>): (self: Bracket<E, A>) => Bracket<E, A>;
-} = /*#__PURE__*/ dual(2, tap_(Chain));
+  <E1, A, E2, _>(
+    self: Bracket<E1, A>,
+    f: (a: A) => Bracket<E2, _>,
+  ): Bracket<E1 | E2, A>;
+  <A, E2, _>(
+    f: (a: A) => Bracket<E2, _>,
+  ): <E1>(self: Bracket<E1, A>) => Bracket<E1 | E2, A>;
+} = /*#__PURE__*/ dual(
+  2,
+  <E1, A, E2, _>(
+    self: Bracket<E1, A>,
+    f: (a: A) => Bracket<E2, _>,
+  ): Bracket<E1 | E2, A> =>
+    tapChain(widen<E1 | E2, A>(self), (a) => widen<E1 | E2, _>(f(a))),
+);
 
 /**
  * @category combinators
@@ -492,11 +616,27 @@ export const tapTask: {
  */
 export const Do = of({});
 
+const bindChain = /*#__PURE__*/ bind_(Chain);
+
 /**
  * @category do notation
  * @since 1.0.0
  */
-export const bind = bind_(Chain);
+export const bind: <N extends string, A, E2, B>(
+  name: Exclude<N, keyof A>,
+  f: (a: A) => Bracket<E2, B>,
+) => <E1>(
+  ma: Bracket<E1, A>,
+) => Bracket<
+  E1 | E2,
+  { readonly [K in keyof A | N]: K extends keyof A ? A[K] : B }
+> =
+  <N extends string, A, E2, B>(
+    name: Exclude<N, keyof A>,
+    f: (a: A) => Bracket<E2, B>,
+  ) =>
+  <E1>(ma: Bracket<E1, A>) =>
+    bindChain(name, (a: A) => widen<E1 | E2, B>(f(a)))(widen<E1 | E2, A>(ma));
 
 /**
  * @category do notation
@@ -517,13 +657,13 @@ export {
  * @category do notation
  * @since 1.0.0
  */
-export const apS = apS_(ApplyPar);
+export const apS: ApS = /*#__PURE__*/ apSWith(ApplyPar);
 
 /**
  * @category do notation
  * @since 1.0.0
  */
-export const apSSeq = apS_(ApplySeq);
+export const apSSeq: ApS = /*#__PURE__*/ apSWith(ApplySeq);
 
 // -------------------------------------------------------------------------------------
 // array utils

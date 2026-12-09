@@ -28,11 +28,11 @@ describe("do notation", () => {
     expect(await run(B.Do)).toStrictEqual(E.right({}));
   });
 
-  test("an empty record starts a bind chain", async () => {
+  test("Do starts a bind chain", async () => {
     const { resource } = createResources();
     const result = await run(
       pipe(
-        B.of<string, object>({}),
+        B.Do,
         B.bind("a", () => resource("a", 1)),
       ),
     );
