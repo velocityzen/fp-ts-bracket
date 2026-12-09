@@ -18,8 +18,8 @@ const traversals = [
   {
     name: "sequential",
     traverseArray: B.traverseSeqArray,
-    traverseWithIndex: B.traverseSeqReadonlyArrayWithIndex,
-    traverseNonEmptyWithIndex: B.traverseSeqReadonlyNonEmptyArrayWithIndex,
+    traverseWithIndex: B.traverseReadonlyArrayWithIndexSeq,
+    traverseNonEmptyWithIndex: B.traverseReadonlyNonEmptyArrayWithIndexSeq,
     sequenceArray: B.sequenceSeqArray,
     Applicative: B.ApplicativeSeq,
   },
@@ -36,7 +36,7 @@ describe.each(traversals)("$name traversals", (t) => {
     );
 
     expect(result).toStrictEqual(E.right([30, 10, 20]));
-    expect(log.filter((line) => line.startsWith("dispose"))).toHaveLength(3);
+    expect(log.filter((line) => line.startsWith("release"))).toHaveLength(3);
     expect(open.size).toBe(0);
   });
 
@@ -130,14 +130,14 @@ describe.each(traversals)("$name traversals", (t) => {
       "two acquisitions fail",
       [{}, { acquireError: "no 1", delay: 2 }, { acquireError: "no 2" }],
     ],
-    ["a disposal fails", [{}, {}, { disposeError: "no dispose 2" }]],
+    ["a release fails", [{}, {}, { releaseError: "no release 2" }]],
     [
-      "two disposals fail",
-      [{ disposeError: "no dispose 0" }, {}, { disposeError: "no dispose 2" }],
+      "two releases fail",
+      [{ releaseError: "no release 0" }, {}, { releaseError: "no release 2" }],
     ],
     [
-      "an acquisition and an earlier disposal fail",
-      [{ disposeError: "no dispose 0" }, {}, { acquireError: "no 2" }],
+      "an acquisition and an earlier release fail",
+      [{ releaseError: "no release 0" }, {}, { acquireError: "no 2" }],
     ],
   ])("matches nested ap when %s", async (_, options) => {
     const build =
@@ -181,8 +181,8 @@ test("the sequential traversal releases in reverse order", async () => {
     "acquired b",
     "acquire c",
     "acquired c",
-    "dispose c",
-    "dispose b",
-    "dispose a",
+    "release c",
+    "release b",
+    "release a",
   ]);
 });

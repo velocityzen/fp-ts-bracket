@@ -88,7 +88,7 @@ failed, it sees a failure.</li>
 of <code>use</code> alone. <code>orElse</code> acquires a fallback when the acquisition fails.</li>
 <li><strong>Error types join.</strong> <code>flatMap</code>, <code>ap</code>, <code>sequenceT</code> and the rest return a
 <code>Bracket&lt;E1 | E2, …&gt;</code>, and <code>use</code> adds the error type of the function.</li>
-<li><strong>Throws and rejections</strong> in <code>acquire</code>, <code>use</code>, <code>dispose</code> or a <code>map</code> or
+<li><strong>Throws and rejections</strong> in <code>acquire</code>, <code>use</code>, <code>release</code> or a <code>map</code> or
 <code>flatMap</code> callback still release every resource, and then the TaskEither
 rejects with the original error. If several throw, the defect of <code>use</code> wins;
 after that, parallel combinators keep the first by argument order and
@@ -104,9 +104,10 @@ one per element and copies the array at each, which is quadratic.</li>
 <p><strong>Disclaimer</strong>. Teaching functional programming is out of scope of this project, so the documentation assumes you already know what FP is.</p>
 <p><strong>Disclaimer</strong>. Based on <a href="https://github.com/Avaq/fp-ts-bootstrap">fp-ts-bootstrap</a></p>
 <ul>
-<li><a href="https://velocityzen.github.io/fp-ts-bracket/">docs</a>, generated from the
-source with <code>npm run docs</code> (docs-ts runs from <code>tools/docs</code> with its own
-TypeScript 5). <code>tests/examples.test.ts</code> type-checks and runs the examples.</li>
+<li><a href="https://velocityzen.github.io/fp-ts-bracket/">API reference</a>, generated
+from the source with <code>npm run docs</code> by
+<a href="https://github.com/velocityzen/fp-ts-docs">fp-ts-docs</a>, which also
+type-checks and runs every example.</li>
 <li><a href="https://gcanti.github.io/fp-ts">fp-ts docs</a></li>
 <li><a href="https://gcanti.github.io/fp-ts/ecosystem/">ecosystem</a></li>
 </ul>

@@ -8,7 +8,7 @@ import { Bracket as BracketNamespace } from "../lib/index";
 import { createResources, run } from "./helpers";
 
 describe("Bracket", () => {
-  test("acquires, uses and disposes in that order", async () => {
+  test("acquires, uses and releases in that order", async () => {
     const { log, open, resource } = createResources();
     const result = await resource(
       "a",
@@ -23,12 +23,12 @@ describe("Bracket", () => {
       "acquire a",
       "acquired a",
       "use 1",
-      "dispose a",
+      "release a",
     ]);
     expect(open.size).toBe(0);
   });
 
-  test("a failed acquisition skips use and dispose", async () => {
+  test("a failed acquisition skips use and release", async () => {
     const { log, resource } = createResources();
     let used = false;
     const result = await resource("a", 1, { acquireError: "no a" })(() => {
@@ -41,28 +41,28 @@ describe("Bracket", () => {
     expect(log).toStrictEqual(["acquire a", "failed a"]);
   });
 
-  test("a failed use still disposes", async () => {
+  test("a failed use still releases", async () => {
     const { log, open, resource } = createResources();
     const result = await resource("a", 1)(() => TE.left("use failed"))();
 
     expect(result).toStrictEqual(E.left("use failed"));
-    expect(log).toContain("dispose a");
+    expect(log).toContain("release a");
     expect(open.size).toBe(0);
   });
 
-  test("a failed dispose replaces the use result", async () => {
+  test("a failed release replaces the use result", async () => {
     const { resource } = createResources();
-    const failing = resource("a", 1, { disposeError: "no dispose" });
+    const failing = resource("a", 1, { releaseError: "no release" });
 
     expect(await failing((n) => TE.of(n))()).toStrictEqual(
-      E.left("no dispose"),
+      E.left("no release"),
     );
     expect(await failing(() => TE.left("use failed"))()).toStrictEqual(
-      E.left("no dispose"),
+      E.left("no release"),
     );
   });
 
-  test("every run of the TaskEither acquires and disposes again", async () => {
+  test("every run of the TaskEither acquires and releases again", async () => {
     const { log, resource } = createResources();
     const te = resource("a", 1)((n) => TE.of(n));
 
@@ -70,7 +70,7 @@ describe("Bracket", () => {
     await te();
 
     expect(log.filter((line) => line === "acquired a")).toHaveLength(2);
-    expect(log.filter((line) => line === "dispose a")).toHaveLength(2);
+    expect(log.filter((line) => line === "release a")).toHaveLength(2);
   });
 
   test("use applies a function to a bracket", async () => {
@@ -219,8 +219,8 @@ describe("instances", () => {
       "acquired a",
       "acquire b",
       "acquired b",
-      "dispose b",
-      "dispose a",
+      "release b",
+      "release a",
     ]);
   });
 

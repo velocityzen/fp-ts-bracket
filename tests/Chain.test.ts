@@ -24,9 +24,9 @@ describe("flatMap", () => {
       "acquired b",
       "acquire c",
       "acquired c",
-      "dispose c",
-      "dispose b",
-      "dispose a",
+      "release c",
+      "release b",
+      "release a",
     ]);
     expect(open.size).toBe(0);
   });
@@ -41,7 +41,7 @@ describe("flatMap", () => {
     );
 
     expect(result).toStrictEqual(E.left("no b"));
-    expect(log).toContain("dispose a");
+    expect(log).toContain("release a");
     expect(open.size).toBe(0);
   });
 
@@ -62,16 +62,16 @@ describe("flatMap", () => {
     expect(called).toBe(false);
   });
 
-  test("the outer dispose error wins over the inner one", async () => {
+  test("the outer release error wins over the inner one", async () => {
     const { resource } = createResources();
     const result = await run(
       pipe(
-        resource("a", 1, { disposeError: "dispose a" }),
-        B.flatMap(() => resource("b", 2, { disposeError: "dispose b" })),
+        resource("a", 1, { releaseError: "release a" }),
+        B.flatMap(() => resource("b", 2, { releaseError: "release b" })),
       ),
     );
 
-    expect(result).toStrictEqual(E.left("dispose a"));
+    expect(result).toStrictEqual(E.left("release a"));
   });
 });
 
@@ -133,7 +133,7 @@ describe("tap", () => {
     );
 
     expect(dataLast).toStrictEqual(E.right(1));
-    expect(log.slice(-2)).toStrictEqual(["dispose b", "dispose a"]);
+    expect(log.slice(-2)).toStrictEqual(["release b", "release a"]);
 
     const dataFirst = await run(B.tap(resource("a", 2), () => B.of("x")));
     expect(dataFirst).toStrictEqual(E.right(2));

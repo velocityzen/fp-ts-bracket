@@ -82,7 +82,7 @@ const result = await copy(); // Either<Error, void>
   of `use` alone. `orElse` acquires a fallback when the acquisition fails.
 - **Error types join.** `flatMap`, `ap`, `sequenceT` and the rest return a
   `Bracket<E1 | E2, …>`, and `use` adds the error type of the function.
-- **Throws and rejections** in `acquire`, `use`, `dispose` or a `map` or
+- **Throws and rejections** in `acquire`, `use`, `release` or a `map` or
   `flatMap` callback still release every resource, and then the TaskEither
   rejects with the original error. If several throw, the defect of `use` wins;
   after that, parallel combinators keep the first by argument order and

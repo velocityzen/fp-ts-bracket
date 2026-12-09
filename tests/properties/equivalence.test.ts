@@ -46,7 +46,7 @@ const sequential: Record<string, Combine> = {
   sequenceTSeq: (bs) => B.sequenceTSeq(...tuple(bs)),
   sequenceSeqArray: B.sequenceSeqArray,
   traverseSeqArray: B.traverseSeqArray(identity),
-  traverseSeqWithIndex: B.traverseSeqReadonlyArrayWithIndex((_, b) => b),
+  traverseSeqWithIndex: B.traverseReadonlyArrayWithIndexSeq((_, b) => b),
   nestedAp: RA.traverse(B.ApplicativeSeq)(identity),
 };
 

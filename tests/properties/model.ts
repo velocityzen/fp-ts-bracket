@@ -300,7 +300,7 @@ function seq(via: SeqVia, bs: Brackets): B.Bracket<string, unknown> {
     case "traverseSeqArray":
       return B.traverseSeqArray((b: AnyBracket) => b)(bs);
     case "traverseSeqWithIndex":
-      return B.traverseSeqReadonlyArrayWithIndex((_, b: AnyBracket) => b)(bs);
+      return B.traverseReadonlyArrayWithIndexSeq((_, b: AnyBracket) => b)(bs);
     case "sequenceTSeq":
       return B.sequenceTSeq(...nonEmpty(bs));
     case "sequenceSSeq":

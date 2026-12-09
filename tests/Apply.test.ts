@@ -62,7 +62,7 @@ describe.each(modes)("$name Apply", (mode) => {
 
     expect(result).toStrictEqual(E.right("done"));
     expect(used).toStrictEqual([1, "two", true]);
-    expect(log.filter((line) => line.startsWith("dispose"))).toHaveLength(3);
+    expect(log.filter((line) => line.startsWith("release"))).toHaveLength(3);
     expect(open.size).toBe(0);
   });
 
@@ -84,7 +84,7 @@ describe.each(modes)("$name Apply", (mode) => {
     expect(
       await run(pipe(resource("a", 1), mode.apSecond(resource("b", 2)))),
     ).toStrictEqual(E.right(2));
-    expect(log.filter((line) => line === "dispose b")).toHaveLength(2);
+    expect(log.filter((line) => line === "release b")).toHaveLength(2);
   });
 
   test.each([
@@ -126,21 +126,21 @@ describe.each(modes)("$name Apply", (mode) => {
   });
 
   test.each(["a", "b"])(
-    "a failed dispose of %s fails the result and still releases the other",
+    "a failed release of %s fails the result and still releases the other",
     async (failing) => {
       const { open, resource } = createResources();
       const result = await run(
         mode.sequenceT(
           resource("a", 1, {
-            disposeError: failing === "a" ? "dispose a" : undefined,
+            releaseError: failing === "a" ? "release a" : undefined,
           }),
           resource("b", 2, {
-            disposeError: failing === "b" ? "dispose b" : undefined,
+            releaseError: failing === "b" ? "release b" : undefined,
           }),
         ),
       );
 
-      expect(result).toStrictEqual(E.left(`dispose ${failing}`));
+      expect(result).toStrictEqual(E.left(`release ${failing}`));
       expect(open.size).toBe(0);
     },
   );
@@ -233,8 +233,8 @@ describe("parallel and sequential acquisition", () => {
       "acquired slow",
       "acquire fast",
       "acquired fast",
-      "dispose fast",
-      "dispose slow",
+      "release fast",
+      "release slow",
     ]);
   });
 
@@ -249,7 +249,7 @@ describe("parallel and sequential acquisition", () => {
 
     expect(result).toStrictEqual(E.left("no a"));
     expect(log).toContain("acquired b");
-    expect(log).toContain("dispose b");
+    expect(log).toContain("release b");
     expect(open.size).toBe(0);
   });
 
