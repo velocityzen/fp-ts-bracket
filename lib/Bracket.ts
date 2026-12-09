@@ -27,7 +27,6 @@ import { MonadIO2 } from "fp-ts/lib/MonadIO";
 import { MonadTask2 } from "fp-ts/lib/MonadTask";
 import { NaturalTransformation22 } from "fp-ts/lib/NaturalTransformation";
 import { Pointed2 } from "fp-ts/lib/Pointed";
-import * as RA from "fp-ts/lib/ReadonlyArray";
 import * as RNEA from "fp-ts/lib/ReadonlyNonEmptyArray";
 import * as T from "fp-ts/lib/Task";
 import * as TE from "fp-ts/lib/TaskEither";
@@ -757,25 +756,69 @@ export const apSSeq: ApS = /*#__PURE__*/ apSWith(ApplySeq);
 // array utils
 // -------------------------------------------------------------------------------------
 
+/**
+ * Acquires the brackets one after another, each inside the use of the one
+ * before, and calls `use` with all the resources once the last is acquired.
+ * It behaves like nesting them with `ApplySeq`, so resources are released
+ * in reverse order and the first error by input order wins, but each step
+ * starts on a fresh microtask, so the stack stays flat however many there
+ * are.
+ */
+const allSeq =
+  <E, A>(brackets: ReadonlyArray<Bracket<E, A>>): Bracket<E, Array<A>> =>
+  <T>(use: (resources: Array<A>) => TE.TaskEither<E, T>): TE.TaskEither<E, T> =>
+  () => {
+    const count = brackets.length;
+    const resources = new Array<A>(count);
+
+    const step = (i: number): Promise<E.Either<E, T>> =>
+      i === count
+        ? attempt(() => use(resources)())
+        : attempt(() =>
+            brackets[i]((resource) => () => {
+              resources[i] = resource;
+              return Promise.resolve(i + 1).then(step);
+            })(),
+          );
+
+    return step(0);
+  };
+
+/**
+ * Types the resources of a bracket built from a non-empty array as non-empty.
+ */
+const nonEmpty = <E, A>(
+  bracket: Bracket<E, ReadonlyArray<A>>,
+): Bracket<E, RNEA.ReadonlyNonEmptyArray<A>> =>
+  bracket as unknown as Bracket<E, RNEA.ReadonlyNonEmptyArray<A>>;
+
 // In parallel
 
 /**
- * Equivalent to `ReadonlyNonEmptyArray#traverseWithIndex(ApplicativePar)`.
+ * Acquires every bracket at once and calls `use` with all the resources, in
+ * input order. Equivalent to `ReadonlyNonEmptyArray#traverseWithIndex(ApplicativePar)`.
  *
  * @category traversing
  * @since 1.0.0
  */
 export const traverseReadonlyNonEmptyArrayWithIndex =
-  RNEA.traverseWithIndex(ApplicativePar);
+  <A, E, B>(f: (index: number, a: A) => Bracket<E, B>) =>
+  (
+    as: RNEA.ReadonlyNonEmptyArray<A>,
+  ): Bracket<E, RNEA.ReadonlyNonEmptyArray<B>> =>
+    nonEmpty(allPar(as.map((a, i) => f(i, a))));
 
 /**
- * Equivalent to `ReadonlyArray#traverseWithIndex(ApplicativePar)`.
+ * Acquires every bracket at once and calls `use` with all the resources, in
+ * input order. Equivalent to `ReadonlyArray#traverseWithIndex(ApplicativePar)`.
  *
  * @category traversing
  * @since 1.0.0
  */
 export const traverseReadonlyArrayWithIndex =
-  RA.traverseWithIndex(ApplicativePar);
+  <A, E, B>(f: (index: number, a: A) => Bracket<E, B>) =>
+  (as: ReadonlyArray<A>): Bracket<E, ReadonlyArray<B>> =>
+    allPar(as.map((a, i) => f(i, a)));
 
 /**
  * Equivalent to `ReadonlyArray#traverse(ApplicativePar)`.
@@ -783,7 +826,10 @@ export const traverseReadonlyArrayWithIndex =
  * @category traversing
  * @since 1.0.0
  */
-export const traverseArray = RA.traverse(ApplicativePar);
+export const traverseArray =
+  <A, E, B>(f: (a: A) => Bracket<E, B>) =>
+  (as: ReadonlyArray<A>): Bracket<E, ReadonlyArray<B>> =>
+    allPar(as.map((a) => f(a)));
 
 /**
  * Equivalent to `ReadonlyArray#sequence(ApplicativePar)`.
@@ -791,27 +837,37 @@ export const traverseArray = RA.traverse(ApplicativePar);
  * @category traversing
  * @since 1.0.0
  */
-export const sequenceArray = RA.sequence(ApplicativePar);
+export const sequenceArray = <E, A>(
+  as: ReadonlyArray<Bracket<E, A>>,
+): Bracket<E, ReadonlyArray<A>> => allPar(as);
 
 // In sequence
 
 /**
- * Equivalent to `ReadonlyNonEmptyArray#traverseWithIndex(ApplicativeSeq)`.
+ * Acquires the brackets one after another, in input order, and releases them
+ * in reverse. Equivalent to `ReadonlyNonEmptyArray#traverseWithIndex(ApplicativeSeq)`.
  *
  * @category traversing
  * @since 1.0.0
  */
 export const traverseSeqReadonlyNonEmptyArrayWithIndex =
-  RNEA.traverseWithIndex(ApplicativeSeq);
+  <A, E, B>(f: (index: number, a: A) => Bracket<E, B>) =>
+  (
+    as: RNEA.ReadonlyNonEmptyArray<A>,
+  ): Bracket<E, RNEA.ReadonlyNonEmptyArray<B>> =>
+    nonEmpty(allSeq(as.map((a, i) => f(i, a))));
 
 /**
- * Equivalent to `ReadonlyArray#traverseWithIndex(ApplicativeSeq)`.
+ * Acquires the brackets one after another, in input order, and releases them
+ * in reverse. Equivalent to `ReadonlyArray#traverseWithIndex(ApplicativeSeq)`.
  *
  * @category traversing
  * @since 1.0.0
  */
 export const traverseSeqReadonlyArrayWithIndex =
-  RA.traverseWithIndex(ApplicativeSeq);
+  <A, E, B>(f: (index: number, a: A) => Bracket<E, B>) =>
+  (as: ReadonlyArray<A>): Bracket<E, ReadonlyArray<B>> =>
+    allSeq(as.map((a, i) => f(i, a)));
 
 /**
  * Equivalent to `ReadonlyArray#traverse(ApplicativeSeq)`.
@@ -819,7 +875,10 @@ export const traverseSeqReadonlyArrayWithIndex =
  * @category traversing
  * @since 1.0.0
  */
-export const traverseSeqArray = RA.traverse(ApplicativeSeq);
+export const traverseSeqArray =
+  <A, E, B>(f: (a: A) => Bracket<E, B>) =>
+  (as: ReadonlyArray<A>): Bracket<E, ReadonlyArray<B>> =>
+    allSeq(as.map((a) => f(a)));
 
 /**
  * Equivalent to `ReadonlyArray#sequence(ApplicativeSeq)`.
@@ -827,4 +886,6 @@ export const traverseSeqArray = RA.traverse(ApplicativeSeq);
  * @category traversing
  * @since 1.0.0
  */
-export const sequenceSeqArray = RA.sequence(ApplicativeSeq);
+export const sequenceSeqArray = <E, A>(
+  as: ReadonlyArray<Bracket<E, A>>,
+): Bracket<E, ReadonlyArray<A>> => allSeq(as);
