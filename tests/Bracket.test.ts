@@ -116,9 +116,10 @@ describe("Bracket", () => {
     ],
   ])("%s calls use when the TaskEither runs, every time", async (_, build) => {
     let calls = 0;
-    const task = build()((n) => {
+    // a use that can't fail fits brackets whatever their error type
+    const task = build()((n: number) => {
       calls += 1;
-      return TE.of(n);
+      return TE.of<never, number>(n);
     });
 
     expect(calls).toBe(0);
