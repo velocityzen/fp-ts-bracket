@@ -5,16 +5,19 @@ import * as RA from "fp-ts/lib/ReadonlyArray";
 import { describe, expect, test } from "vitest";
 import * as B from "../../lib/Bracket";
 import {
-  anyLeaves,
   anyUses,
   cleanLeaves,
   cleanUses,
+  drawChaos,
   drawLeaves,
+  exitKinds,
   type LeafSpec,
+  leafSpecs,
+  rightUse,
   type Settled,
   settle,
   sorted,
-  type UseOutcome,
+  type UseSpec,
   World,
 } from "./support";
 
@@ -33,6 +36,7 @@ const parallel: Record<string, Combine> = {
   sequenceT: (bs) => B.sequenceT(...tuple(bs)),
   sequenceArray: B.sequenceArray,
   traverseArray: B.traverseArray(identity),
+  traverseWithIndex: B.traverseReadonlyArrayWithIndex((_, b) => b),
   nestedAp: RA.traverse(B.ApplicativePar)(identity),
 };
 
@@ -40,6 +44,7 @@ const sequential: Record<string, Combine> = {
   sequenceTSeq: (bs) => B.sequenceTSeq(...tuple(bs)),
   sequenceSeqArray: B.sequenceSeqArray,
   traverseSeqArray: B.traverseSeqArray(identity),
+  traverseSeqWithIndex: B.traverseSeqReadonlyArrayWithIndex((_, b) => b),
   nestedAp: RA.traverse(B.ApplicativeSeq)(identity),
 };
 
@@ -48,16 +53,16 @@ interface Run {
   readonly log: ReadonlyArray<string>;
 }
 
+const name = (i: number) => `r${String(i)}`;
+
 /** Runs one combination against a fresh world and checks nothing leaked. */
 async function runWith(
   combine: Combine,
   leaves: ReadonlyArray<LeafSpec>,
-  use: UseOutcome,
+  use: UseSpec,
 ): Promise<Run> {
   const world = new World();
-  const bracket = combine(
-    leaves.map((spec, i) => world.leaf(`r${String(i)}`, spec)),
-  );
+  const bracket = combine(leaves.map((spec, i) => world.leaf(name(i), spec)));
   const settled = await settle(bracket(world.use(use)));
   world.check();
 
@@ -77,32 +82,37 @@ async function runWith(
 async function runAll(
   combinations: Record<string, Combine>,
   leaves: ReadonlyArray<LeafSpec>,
-  use: UseOutcome,
+  use: UseSpec,
 ) {
   const runs: Array<[string, Run]> = [];
-  for (const [name, combine] of Object.entries(combinations)) {
-    runs.push([name, await runWith(combine, leaves, use)]);
+  for (const [label, combine] of Object.entries(combinations)) {
+    runs.push([label, await runWith(combine, leaves, use)]);
   }
   return runs;
 }
 
+/**
+ * Parallel runs agree on what was acquired and released, and on whether each
+ * release saw a success; sequential runs agree on everything, in order.
+ */
 function expectAgreement(
   runs: ReadonlyArray<[string, Run]>,
   logs: "exact" | "multiset",
 ) {
+  const view = (log: ReadonlyArray<string>) =>
+    logs === "exact" ? log : sorted(exitKinds(log));
   const [[, first], ...rest] = runs as [[string, Run], ...Array<[string, Run]>];
-  for (const [name, run] of rest) {
-    expect(run.settled, name).toStrictEqual(first.settled);
-    expect(logs === "exact" ? run.log : sorted(run.log), name).toStrictEqual(
-      logs === "exact" ? first.log : sorted(first.log),
-    );
+  for (const [label, run] of rest) {
+    expect(run.settled, label).toStrictEqual(first.settled);
+    expect(view(run.log), label).toStrictEqual(view(first.log));
   }
 }
 
 describe("combining a list of brackets", () => {
   test("parallel versions agree, and release everything", () =>
     hegel.testAsync(async (tc) => {
-      const leaves = drawLeaves(tc, anyLeaves, "leaves", { minSize: 1 });
+      const chaos = drawChaos(tc);
+      const leaves = drawLeaves(tc, leafSpecs(chaos), "leaves", { minSize: 1 });
       const use = tc.draw(anyUses, "use");
 
       expectAgreement(await runAll(parallel, leaves, use), "multiset");
@@ -110,7 +120,8 @@ describe("combining a list of brackets", () => {
 
   test("sequential versions agree step for step, and release everything", () =>
     hegel.testAsync(async (tc) => {
-      const leaves = drawLeaves(tc, anyLeaves, "leaves", { minSize: 1 });
+      const chaos = drawChaos(tc);
+      const leaves = drawLeaves(tc, leafSpecs(chaos), "leaves", { minSize: 1 });
       const use = tc.draw(anyUses, "use");
 
       expectAgreement(await runAll(sequential, leaves, use), "exact");
@@ -118,7 +129,10 @@ describe("combining a list of brackets", () => {
 
   test("without defects, parallel and sequential give the same Either", () =>
     hegel.testAsync(async (tc) => {
-      const leaves = drawLeaves(tc, cleanLeaves, "leaves", { minSize: 1 });
+      const chaos = drawChaos(tc);
+      const leaves = drawLeaves(tc, cleanLeaves(chaos), "leaves", {
+        minSize: 1,
+      });
       const use = tc.draw(cleanUses, "use");
 
       const par = await runWith(B.sequenceArray, leaves, use);
@@ -129,12 +143,11 @@ describe("combining a list of brackets", () => {
 
   test("use runs once, after every acquisition, with the resources in order", () =>
     hegel.testAsync(async (tc) => {
-      const leaves = drawLeaves(tc, anyLeaves, "leaves");
+      const chaos = drawChaos(tc);
+      const leaves = drawLeaves(tc, leafSpecs(chaos), "leaves");
       const parallelMode = tc.draw(gs.booleans(), "parallel");
       const world = new World();
-      const brackets = leaves.map((spec, i) =>
-        world.leaf(`r${String(i)}`, spec),
-      );
+      const brackets = leaves.map((spec, i) => world.leaf(name(i), spec));
       const bracket = parallelMode
         ? B.sequenceArray(brackets)
         : B.sequenceSeqArray(brackets);
@@ -143,36 +156,45 @@ describe("combining a list of brackets", () => {
       await settle(
         bracket((resources) => {
           seen.push(resources);
-          return world.use<ReadonlyArray<string>>("right")(resources);
+          return world.use<ReadonlyArray<string>>(rightUse)(resources);
         }),
       );
       world.check();
 
-      const allAcquired =
-        world.log.filter((l) => l.startsWith("acquired")).length ===
-        leaves.length;
+      const acquired = new Set(
+        world.log.flatMap((l) =>
+          l.startsWith("acquired ") ? [l.slice("acquired ".length)] : [],
+        ),
+      );
+      const allAcquired = leaves.every(
+        (spec, i) => spec.kind === "of" || acquired.has(name(i)),
+      );
       expect(seen.length).toBe(allAcquired ? 1 : 0);
       if (allAcquired) {
-        expect(seen[0]).toStrictEqual(leaves.map((_, i) => `r${String(i)}`));
+        expect(seen[0]).toStrictEqual(leaves.map((_, i) => name(i)));
       }
     }));
 
   test("sequential runs acquire in order and release in reverse", () =>
     hegel.testAsync(async (tc) => {
-      const leaves = drawLeaves(tc, anyLeaves, "leaves");
+      const chaos = drawChaos(tc);
+      const leaves = drawLeaves(tc, leafSpecs(chaos), "leaves");
       const use = tc.draw(anyUses, "use");
       const { log } = await runWith(B.sequenceSeqArray, leaves, use);
 
-      const acquired = log
-        .filter((l) => l.startsWith("acquired "))
-        .map((l) => l.slice(9));
-      const released = log
-        .filter((l) => l.startsWith("release "))
-        .map((l) => l.slice(8));
+      const index = (line: string) => Number(line.split(" ")[1].slice(1));
+      const started = log.filter((l) => l.startsWith("acquire "));
+      const released = log.filter((l) => l.startsWith("release "));
 
-      expect(acquired).toStrictEqual(
-        leaves.slice(0, acquired.length).map((_, i) => `r${String(i)}`),
+      // every acquisition starts after the one before it has finished
+      expect(started.map(index)).toStrictEqual(
+        [...started.map(index)].sort((a, b) => a - b),
       );
-      expect(released).toStrictEqual([...acquired].reverse());
+      // and the resources that need a release get it in reverse
+      const releasable = log
+        .filter((l) => l.startsWith("acquired "))
+        .map(index)
+        .filter((i) => ["bracket", "exit"].includes(leaves[i].kind));
+      expect(released.map(index)).toStrictEqual([...releasable].reverse());
     }));
 });
