@@ -4,6 +4,7 @@ import { pipe } from "fp-ts/lib/function";
 import * as RA from "fp-ts/lib/ReadonlyArray";
 import * as B from "../../lib/Bracket";
 import {
+  acquireOn,
   type Chaos,
   type DefectShape,
   describeDefect,
@@ -12,7 +13,6 @@ import {
   raise,
   type Settled,
   type UseSpec,
-  type World,
 } from "./support";
 
 /**
@@ -86,7 +86,7 @@ export type Plan =
       readonly fallback: Plan;
     };
 
-const parVias: ReadonlyArray<ParVia> = [
+export const parVias: ReadonlyArray<ParVia> = [
   "sequenceArray",
   "traverseArray",
   "traverseWithIndex",
@@ -95,7 +95,7 @@ const parVias: ReadonlyArray<ParVia> = [
   "nestedAp",
 ];
 
-const seqVias: ReadonlyArray<SeqVia> = [
+export const seqVias: ReadonlyArray<SeqVia> = [
   "sequenceSeqArray",
   "traverseSeqArray",
   "traverseSeqWithIndex",
@@ -105,7 +105,7 @@ const seqVias: ReadonlyArray<SeqVia> = [
 ];
 
 /** Callbacks return, and throw more often as chaos grows. */
-const callbacks = (chaos: Chaos) =>
+export const callbacks = (chaos: Chaos) =>
   gs.sampledFrom<Callback>([
     ...Array<Callback>([1, 16, 5, 2][chaos]).fill("returns"),
     ...(chaos === 0
@@ -310,8 +310,13 @@ function seq(via: SeqVia, bs: Brackets): B.Bracket<string, unknown> {
   }
 }
 
-/** Builds the plan with the library, its leaves recorded by `world`. */
-export function build(world: World, node: Node): B.Bracket<string, unknown> {
+/** Where a plan's leaves come from: a recording world. */
+export interface Leaves {
+  leaf(name: string, spec: LeafSpec): B.Bracket<string, string>;
+}
+
+/** Builds the plan with the library, its leaves made by `world`. */
+export function build(world: Leaves, node: Node): B.Bracket<string, unknown> {
   switch (node.kind) {
     case "leaf":
       return world.leaf(node.name, node.spec);
@@ -429,7 +434,8 @@ export interface Expected {
   readonly exits: ReadonlyMap<string, ReadonlyArray<string>>;
 }
 
-export function interpret(root: Node, use: UseSpec): Expected {
+/** What running `root` must do on run number `run`, counted from 0. */
+export function interpret(root: Node, use: UseSpec, run = 0): Expected {
   const log: Array<string> = [];
   // what each BracketExit release saw; read at the end, once every abort
   // knows all the failures of its group
@@ -442,11 +448,12 @@ export function interpret(root: Node, use: UseSpec): Expected {
         if (spec.kind === "of") {
           return ok(name, (u) => u);
         }
+        const outcome = acquireOn(spec, run);
         log.push(`acquire ${name}`);
-        if (spec.acquire === "left") {
+        if (outcome === "left") {
           return fail(left(`acquire ${name}`));
         }
-        if (spec.acquire !== "right") {
+        if (outcome !== "right") {
           return fail(defect(spec.defect, `acquire ${name}`));
         }
         log.push(`acquired ${name}`);
@@ -617,6 +624,42 @@ function settledOf(outcome: Outcome): Settled<unknown> {
     case "abort":
       throw new Error("an abort never ends a run");
   }
+}
+
+/**
+ * How the exits in `log` differ from what the model allows: every
+ * `BracketExit` it released, and only those, saw one of its allowed exits.
+ */
+export function exitMismatches(
+  log: ReadonlyArray<string>,
+  exits: Expected["exits"],
+): Array<string> {
+  const seen = log
+    .filter((line) => line.startsWith("exit "))
+    .map((line) => {
+      const [, name, ...rest] = line.split(" ");
+      return [name, rest.join(" ")] as const;
+    });
+  const mismatches: Array<string> = [];
+
+  const names = seen.map(([name]) => name);
+  for (const name of exits.keys()) {
+    if (!names.includes(name)) {
+      mismatches.push(`${name} saw no exit`);
+    }
+  }
+  for (const [name, exit] of seen) {
+    const allowed = exits.get(name);
+    if (allowed === undefined) {
+      mismatches.push(`${name} saw ${exit}, and shouldn't have been released`);
+    } else if (!allowed.includes(exit)) {
+      mismatches.push(`${name} saw ${exit}, not ${allowed.join(" or ")}`);
+    }
+  }
+  if (new Set(names).size !== names.length) {
+    mismatches.push(`a release saw two exits: ${names.join(", ")}`);
+  }
+  return mismatches;
 }
 
 // -------------------------------------------------------------------------------------

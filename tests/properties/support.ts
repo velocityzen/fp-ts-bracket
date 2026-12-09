@@ -43,6 +43,8 @@ export type LeafKind = "bracket" | "exit" | "acquireOnly" | "of";
 export type LeafSpec = {
   readonly kind: LeafKind;
   readonly acquire: AcquireOutcome;
+  /** what the acquisition does on every second run: resources are flaky */
+  readonly reacquire: AcquireOutcome;
   readonly acquireDelay: number;
   readonly release: ReleaseOutcome;
   readonly releaseDelay: number;
@@ -132,6 +134,10 @@ export function describeExit(exit: B.Exit): string {
   }
 }
 
+/** What the acquisition of `spec` does on run number `run`, counted from 0. */
+export const acquireOn = (spec: LeafSpec, run: number): AcquireOutcome =>
+  run % 2 === 0 ? spec.acquire : spec.reacquire;
+
 // -------------------------------------------------------------------------------------
 // generators
 // -------------------------------------------------------------------------------------
@@ -190,6 +196,11 @@ const leafSpecsWith = (chaos: Chaos, defects: boolean) =>
   gs.record<LeafSpec>({
     kind: leafKinds,
     acquire: weighted<AcquireOutcome>(
+      chaos,
+      "right",
+      defects ? ["left", "throw", "reject"] : ["left"],
+    ),
+    reacquire: weighted<AcquireOutcome>(
       chaos,
       "right",
       defects ? ["left", "throw", "reject"] : ["left"],
@@ -308,6 +319,8 @@ export class World {
   released = 0;
   /** how many `use` calls are running right now */
   using = 0;
+  /** which run this is, counted from 0; set it before running again */
+  run = 0;
 
   leaf(name: string, spec: LeafSpec): B.Bracket<string, string> {
     switch (spec.kind) {
@@ -336,13 +349,14 @@ export class World {
     tracked: boolean,
   ): TE.TaskEither<string, string> {
     return () => {
+      const outcome = acquireOn(spec, this.run);
       this.log.push(`acquire ${name}`);
-      if (spec.acquire === "throw") {
+      if (outcome === "throw") {
         raise(spec.defect, `acquire ${name}`);
       }
 
       return after(spec.clock, spec.acquireDelay, () => {
-        switch (spec.acquire) {
+        switch (outcome) {
           case "left":
             return E.left(`acquire ${name}`);
           case "reject":
