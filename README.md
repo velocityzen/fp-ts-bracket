@@ -74,7 +74,10 @@ const result = await copy(); // Either<Error, void>
   argument order, both in parallel and in sequence.
 - **Releases that need the outcome**, to commit or roll back a transaction
   or to keep the error of `use` over their own, come from `BracketExit`,
-  whose release also gets how `use` ended.
+  whose release also gets how `use` ended. It sees a Right only when `use`
+  returned one and nothing inside the resource failed: if `use` threw, it
+  sees the defect, and if `use` never ran because another acquisition
+  failed, it sees a failure.
 - **Recovering.** `mapError` maps the bracket's own errors and leaves those
   of `use` alone. `orElse` acquires a fallback when the acquisition fails.
 - **Error types join.** `flatMap`, `ap`, `sequenceT` and the rest return a

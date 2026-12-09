@@ -7,7 +7,7 @@ import { createResources, run } from "./helpers";
 
 describe("BracketExit", () => {
   const recorded = () => {
-    const exits: Array<B.Exit<string>> = [];
+    const exits: Array<B.Exit> = [];
     const bracket = B.BracketExit<string, number>(TE.right(1), (_, exit) => {
       exits.push(exit);
       return TE.right(undefined);
@@ -57,6 +57,58 @@ describe("BracketExit", () => {
     expect(await bracket(() => TE.left("no use"))()).toStrictEqual(
       E.left("no use"),
     );
+  });
+
+  // Regressions for MM-1171, found by the widened Hegel inputs.
+  test("in parallel, release sees a defect when use throws", async () => {
+    const { exits, bracket } = recorded();
+    const boom = new Error("boom");
+
+    await expect(
+      B.sequenceArray([bracket, B.of<string, number>(2)])(() => {
+        throw boom;
+      })(),
+    ).rejects.toBe(boom);
+    expect(exits).toStrictEqual([{ _tag: "Defect", defect: boom }]);
+  });
+
+  test("in parallel, release sees why use never ran", async () => {
+    const { exits, bracket } = recorded();
+    const failing = B.Bracket<string, number>(TE.left("no"), () =>
+      TE.right(undefined),
+    );
+
+    expect(await run(B.sequenceArray([bracket, failing]))).toStrictEqual(
+      E.left("no"),
+    );
+    expect(exits).toStrictEqual([E.left("no")]);
+  });
+
+  test("nested in sequence inside a parallel group, release sees the defect of use", async () => {
+    const { exits, bracket } = recorded();
+    const boom = new Error("boom");
+    const inner = B.Bracket<string, number>(TE.right(2), () =>
+      TE.left("no release"),
+    );
+
+    await expect(
+      B.sequenceArray([B.sequenceSeqArray([bracket, inner])])(() => {
+        throw boom;
+      })(),
+    ).rejects.toBe(boom);
+    expect(exits).toStrictEqual([{ _tag: "Defect", defect: boom }]);
+  });
+
+  test("inside mapError, release sees the error of use", async () => {
+    const { exits, bracket } = recorded();
+
+    expect(
+      await pipe(
+        bracket,
+        B.mapError((e) => `mapped ${e}`),
+      )(() => TE.left("no use"))(),
+    ).toStrictEqual(E.left("no use"));
+    expect(exits).toStrictEqual([E.left("no use")]);
   });
 
   test("a failed acquisition skips use and release", async () => {

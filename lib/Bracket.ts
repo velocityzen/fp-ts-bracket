@@ -130,10 +130,18 @@ export interface Defect {
  * How `use` ended, as a `BracketExit` release sees it: the Either it returned,
  * or a `Defect` if it threw or its promise rejected.
  *
+ * A release sees a Right only when `use` returned one and nothing acquired
+ * inside the resource failed. For brackets combined in sequence, a failure of
+ * a later resource is what the earlier ones see. In parallel, if `use` never
+ * ran because another acquisition failed, a release sees that failure, or a
+ * release that failed because of it; which one, when several fail, depends
+ * on timing and on how the brackets nest. So the error of a Left is not
+ * always the bracket's own, and it is typed `unknown`.
+ *
  * @category model
  * @since 0.4.0
  */
-export type Exit<E> = E.Either<E, unknown> | Defect;
+export type Exit<E = unknown> = E.Either<E, unknown> | Defect;
 
 /**
  * Treats a bracket that fails with `E1` as one that fails with `E1 | E2`.
@@ -152,6 +160,31 @@ const widen = <E, A>(
 const rejectWith = <A>(reason: unknown): Promise<A> =>
   // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- passes a thrown value through
   Promise.reject(reason);
+
+/** An error from `use`, wrapped so that it can pass a bracket untouched. */
+class UseError<E> {
+  constructor(readonly error: E) {}
+}
+
+/**
+ * What the acquired brackets of a parallel group get back from `use` when it
+ * never ran, because another acquisition failed, or when it threw: how the
+ * group ended, for their releases to see. It is passed as a Right, so that
+ * each bracket still reports its own release errors and nothing else.
+ */
+class Abort {
+  constructor(readonly exit: Exit) {}
+}
+
+/** How the result a bracket got back from `use` reads as an exit. */
+const exitOf = (result: E.Either<unknown, unknown>): Exit =>
+  E.isRight(result)
+    ? result.right instanceof Abort
+      ? result.right.exit
+      : result
+    : result.left instanceof UseError
+      ? exitOf(E.left(result.left.error))
+      : result;
 
 /**
  * Calls `f`, turning a synchronous throw into a rejected promise. `f` builds
@@ -239,7 +272,7 @@ export const Bracket = <E, R>(
 export const BracketExit =
   <E, R>(
     acquire: TE.TaskEither<E, R>,
-    release: (resource: R, exit: Exit<E>) => TE.TaskEither<E, void>,
+    release: (resource: R, exit: Exit) => TE.TaskEither<E, void>,
   ): Bracket<E, R> =>
   <T>(use: (resource: R) => TE.TaskEither<E, T>): TE.TaskEither<E, T> =>
   () =>
@@ -252,7 +285,7 @@ export const BracketExit =
 
       return attempt(() => use(resource)()).then(
         (result) =>
-          attempt(() => release(resource, result)()).then((released) =>
+          attempt(() => release(resource, exitOf(result))()).then((released) =>
             E.isLeft(released) ? released : result,
           ),
         (error: unknown) => {
@@ -556,13 +589,6 @@ export const sequenceSSeq: SequenceS = /*#__PURE__*/ sequenceS_(
 // -------------------------------------------------------------------------------------
 
 /**
- * What acquired brackets get back from `use` when there is no result for them
- * to pass on: an acquisition failed, or `use` threw. Each one then releases
- * its resource and reports only its own errors.
- */
-const releaseOnly = E.right(Symbol("release only"));
-
-/**
  * Acquires every bracket at once and calls `use` once with all the resources,
  * in input order, after every acquisition has succeeded.
  *
@@ -589,19 +615,24 @@ const allPar =
 
     const resources = new Array<A>(count);
     const acquired = new Array<boolean>(count).fill(false);
-    const release = releaseOnly as E.Either<E, T>;
     let waiting = count;
-    let used: Promise<E.Either<E, T>> | undefined;
-    // the release signal can also arrive from an enclosing allPar, as the
-    // value its use returned, so a throw is recorded rather than inferred
-    let useThrew = false;
 
-    // what every acquired bracket's use returns; it never rejects, so each
-    // bracket's own release errors reach its result
+    // What every acquired bracket's use returns: the result of use, its
+    // defect if it threw, as nesting would pass it on, or, if an acquisition
+    // failed, an abort that carries the failure as a Right, so that each
+    // bracket still reports its own release errors and the result doesn't
+    // depend on which failure came first.
     let open: (value: E.Either<E, T>) => void = () => undefined;
-    const gate = new Promise<E.Either<E, T>>((resolve) => {
+    let fail: (error: unknown) => void = () => undefined;
+    const gate = new Promise<E.Either<E, T>>((resolve, reject) => {
       open = resolve;
+      fail = reject;
     });
+    // each acquired bracket handles it; nothing is left unhandled if none did
+    gate.catch(() => undefined);
+    const abort = (exit: Exit) => {
+      open(E.right(new Abort(exit)) as E.Either<E, T>);
+    };
 
     const runs = brackets.map((bracket, i) =>
       attempt(() =>
@@ -610,34 +641,27 @@ const allPar =
           acquired[i] = true;
           waiting -= 1;
           if (waiting === 0) {
-            used = attempt(() => use(resources)());
-            used.then(open, () => {
-              useThrew = true;
-              open(release);
-            });
+            attempt(() => use(resources)()).then(open, fail);
           }
           return gate;
         })(),
       ).then(
         (result) => {
           if (!acquired[i]) {
-            open(release);
+            abort(result);
           }
           return result;
         },
         (error: unknown) => {
-          open(release);
+          abort({ _tag: "Defect", defect: error });
           throw error;
         },
       ),
     );
 
+    // if use threw, the gate rejects with its defect, which wins
     return Promise.allSettled(runs).then((results) =>
       gate.then((value) => {
-        if (useThrew && used !== undefined) {
-          return used;
-        }
-
         for (const result of results) {
           if (result.status === "rejected") {
             return rejectWith<E.Either<E, T>>(result.reason);
@@ -902,11 +926,6 @@ export const tapTask: {
 // -------------------------------------------------------------------------------------
 // error handling
 // -------------------------------------------------------------------------------------
-
-/** An error from `use`, wrapped so that it can pass a bracket untouched. */
-class UseError<E> {
-  constructor(readonly error: E) {}
-}
 
 /**
  * Maps the errors of the bracket's own acquisitions and releases. Errors
