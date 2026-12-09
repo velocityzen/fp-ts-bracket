@@ -271,7 +271,7 @@ error.
 ```ts
 export declare const BracketExit: <E, R>(
   acquire: TE.TaskEither<E, R>,
-  release: (resource: R, exit: Exit<E>) => TE.TaskEither<E, void>
+  release: (resource: R, exit: Exit) => TE.TaskEither<E, void>
 ) => Bracket<E, R>
 ```
 
@@ -724,10 +724,18 @@ Added in v0.4.0
 How `use` ended, as a `BracketExit` release sees it: the Either it returned,
 or a `Defect` if it threw or its promise rejected.
 
+A release sees a Right only when `use` returned one and nothing acquired
+inside the resource failed. For brackets combined in sequence, a failure of
+a later resource is what the earlier ones see. In parallel, if `use` never
+ran because another acquisition failed, a release sees that failure, or a
+release that failed because of it; which one, when several fail, depends
+on timing and on how the brackets nest. So the error of a Left is not
+always the bracket's own, and it is typed `unknown`.
+
 **Signature**
 
 ```ts
-export type Exit<E> = E.Either<E, unknown> | Defect
+export type Exit<E = unknown> = E.Either<E, unknown> | Defect
 ```
 
 Added in v0.4.0
