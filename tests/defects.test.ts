@@ -235,3 +235,72 @@ describe.each(traversals)("%s", (_, traverseArray) => {
     expect(open.size).toBe(0);
   });
 });
+
+// Regressions for MM-1166, found by the Hegel properties.
+describe("parallel precedence", () => {
+  const later =
+    (error: Error): TE.TaskEither<string, never> =>
+    async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+      throw error;
+    };
+
+  test("the first defect by input order wins, not the first in time", async () => {
+    const first = new Error("first");
+    const sooner = new Error("sooner");
+    const bracket = B.sequenceArray([
+      B.of<string, number>(0),
+      B.fromTaskEither(later(first)),
+      B.fromTaskEither<string, number>(throwing(sooner)()),
+    ]);
+
+    await expect(run(bracket)).rejects.toBe(first);
+  });
+
+  test("ap is associative when releases throw", async () => {
+    const bc = new Error("bc");
+    const ab = new Error("ab");
+    const fn = (name: string) => (x: string) => `${name}(${x})`;
+    const fbc = B.map(fn)(B.Bracket<string, string>(TE.of("bc"), throwing(bc)));
+    const fab = B.map(fn)(B.Bracket<string, string>(TE.of("ab"), throwing(ab)));
+    const fa = B.fromTaskEither<string, string>(TE.left("no a"));
+    const A = B.ApplyPar;
+
+    const left = A.ap(
+      A.ap(
+        A.map(fbc, (h) => (k: (x: string) => string) => (x: string) => h(k(x))),
+        fab,
+      ),
+      fa,
+    );
+    const right = A.ap(fbc, A.ap(fab, fa));
+
+    await expect(run(left)).rejects.toBe(bc);
+    await expect(run(right)).rejects.toBe(bc);
+  });
+
+  test("the defect of use wins over the releases'", async () => {
+    const release = new Error("release");
+    const bracket = B.sequenceArray([
+      B.Bracket<string, number>(TE.of(1), throwing(release)),
+      B.of<string, number>(2),
+    ]);
+
+    await expect(bracket(throwing(boom))()).rejects.toBe(boom);
+  });
+
+  test("mapError keeps a failed release ahead of the Left of use", async () => {
+    const { resource } = createResources();
+    const bracket = B.sequenceT(
+      pipe(
+        resource("a", 1),
+        B.mapError((e) => e),
+      ),
+      resource("b", 2, { disposeError: "no dispose b" }),
+    );
+
+    expect(await bracket(() => TE.left("no use"))()).toStrictEqual(
+      E.left("no dispose b"),
+    );
+  });
+});

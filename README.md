@@ -81,7 +81,9 @@ const result = await copy(); // Either<Error, void>
   `Bracket<E1 | E2, …>`, and `use` adds the error type of the function.
 - **Throws and rejections** in `acquire`, `use`, `dispose` or a `map` or
   `flatMap` callback still release every resource, and then the TaskEither
-  rejects with the original error.
+  rejects with the original error. If several throw, the defect of `use` wins;
+  after that, parallel combinators keep the first by argument order and
+  sequential ones the innermost, as nesting does.
 
 # Documentation
 

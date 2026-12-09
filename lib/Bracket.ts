@@ -556,16 +556,27 @@ export const sequenceSSeq: SequenceS = /*#__PURE__*/ sequenceS_(
 // -------------------------------------------------------------------------------------
 
 /**
+ * What acquired brackets get back from `use` when there is no result for them
+ * to pass on: an acquisition failed, or `use` threw. Each one then releases
+ * its resource and reports only its own errors.
+ */
+const releaseOnly = E.right(Symbol("release only"));
+
+/**
  * Acquires every bracket at once and calls `use` once with all the resources,
  * in input order, after every acquisition has succeeded.
  *
  * Each resource is released as soon as the outcome is known: the result of
  * `use`, or the first acquisition to fail, in which case `use` never runs.
- * The result is the error of the first bracket, by input order, whose
- * acquisition or disposal failed, and otherwise the result of `use`; the
- * same precedence the sequential version gets from nesting. If anything
- * throws or rejects, every resource is still released and the result
- * rejects with the first such error, by input order.
+ * The result is, in this order of precedence:
+ *
+ * 1. the defect of `use`, if it threw or rejected, as for a single bracket
+ * 2. the first defect, by input order, of an acquisition or a release
+ * 3. the first Left, by input order, of an acquisition or a release; the same
+ *    precedence the sequential version gets from nesting
+ * 4. the result of `use`
+ *
+ * Every resource is released whatever happens.
  */
 const allPar =
   <E, A>(brackets: ReadonlyArray<Bracket<E, A>>): Bracket<E, Array<A>> =>
@@ -578,25 +589,19 @@ const allPar =
 
     const resources = new Array<A>(count);
     const acquired = new Array<boolean>(count).fill(false);
+    const release = releaseOnly as E.Either<E, T>;
     let waiting = count;
+    let used: Promise<E.Either<E, T>> | undefined;
+    // the release signal can also arrive from an enclosing allPar, as the
+    // value its use returned, so a throw is recorded rather than inferred
+    let useThrew = false;
 
-    let settled = false;
-    let settle: (outcome: Promise<E.Either<E, T>>) => void = () => undefined;
-    const outcome = new Promise<E.Either<E, T>>((resolve) => {
-      settle = resolve;
+    // what every acquired bracket's use returns; it never rejects, so each
+    // bracket's own release errors reach its result
+    let open: (value: E.Either<E, T>) => void = () => undefined;
+    const gate = new Promise<E.Either<E, T>>((resolve) => {
+      open = resolve;
     });
-    // when nothing was acquired no bracket waits on the outcome, so a
-    // rejection must not go unhandled
-    outcome.catch(() => undefined);
-
-    // takes a thunk so that a rejection is only created when it becomes the
-    // outcome; one created and dropped would go unhandled
-    const finish = (result: () => Promise<E.Either<E, T>>) => {
-      if (!settled) {
-        settled = true;
-        settle(result());
-      }
-    };
 
     const runs = brackets.map((bracket, i) =>
       attempt(() =>
@@ -605,46 +610,55 @@ const allPar =
           acquired[i] = true;
           waiting -= 1;
           if (waiting === 0) {
-            finish(() => attempt(() => use(resources)()));
+            used = attempt(() => use(resources)());
+            used.then(open, () => {
+              useThrew = true;
+              open(release);
+            });
           }
-          return outcome;
+          return gate;
         })(),
       ).then(
         (result) => {
           if (!acquired[i]) {
-            finish(() => Promise.resolve(result));
+            open(release);
           }
           return result;
         },
         (error: unknown) => {
-          finish(() => rejectWith(error));
+          open(release);
           throw error;
         },
       ),
     );
 
-    return Promise.allSettled(runs).then((results) => {
-      for (const result of results) {
-        if (result.status === "rejected") {
-          return rejectWith<E.Either<E, T>>(result.reason);
+    return Promise.allSettled(runs).then((results) =>
+      gate.then((value) => {
+        if (useThrew && used !== undefined) {
+          return used;
         }
-      }
 
-      return outcome.then((value) => {
-        for (const [i, result] of results.entries()) {
+        for (const result of results) {
           if (result.status === "rejected") {
-            continue;
+            return rejectWith<E.Either<E, T>>(result.reason);
           }
-          // a bracket's own error: its acquisition failed, or its disposal
-          // replaced the outcome it was handed
-          const own = !acquired[i] || result.value !== value;
-          if (own && E.isLeft(result.value)) {
+        }
+
+        for (const [i, result] of results.entries()) {
+          // a bracket's own result: its acquisition failed, or its release
+          // replaced what use returned
+          if (
+            result.status === "fulfilled" &&
+            (!acquired[i] || result.value !== value) &&
+            (E.isLeft(result.value) || !acquired[i])
+          ) {
             return result.value;
           }
         }
+
         return value;
-      });
-    });
+      }),
+    );
   };
 
 /**
@@ -905,18 +919,24 @@ export const mapError =
   <E, G>(f: (e: E) => G) =>
   <A>(fa: Bracket<E, A>): Bracket<G, A> =>
   <T>(use: (a: A) => TE.TaskEither<G, T>): TE.TaskEither<G, T> =>
-  () =>
-    widen<E | UseError<G>, A>(fa)((a) =>
-      TE.mapLeft((g: G) => new UseError(g))(use(a)),
+  () => {
+    // use's own Either, handed back as it was so that brackets around this
+    // one can tell it apart from their own errors
+    let used: E.Either<G, T> | undefined;
+    return widen<E | UseError<G>, A>(fa)(
+      (a) => () =>
+        use(a)().then((result) => {
+          used = result;
+          return E.isLeft(result) ? E.left(new UseError(result.left)) : result;
+        }),
     )().then((result) =>
       E.isRight(result)
         ? result
-        : E.left(
-            result.left instanceof UseError
-              ? result.left.error
-              : f(result.left),
-          ),
+        : result.left instanceof UseError
+          ? (used ?? E.left(result.left.error))
+          : E.left(f(result.left)),
     );
+  };
 
 /**
  * Acquires `onLeft(e)` instead when the bracket fails with `e` before `use`
