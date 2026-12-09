@@ -1,5 +1,6 @@
 /**
- * The Bracket module provides provides a monadic interface over TE.bracket.
+ * Resources that are acquired, used and then released, whatever happens: a
+ * Functor, Monad and Apply over them, run in parallel or in sequence.
  *
  * @since 1.0.0
  */
@@ -38,7 +39,7 @@ import {
   tapTask as tapTask_,
   tap as tap_,
 } from "./internal.js";
-import { dual } from "./internalGenreics.js";
+import { dual } from "./internalGenerics.js";
 
 /**
  * @category type lambdas
@@ -307,13 +308,13 @@ export const map =
 export const as: {
   <A>(a: A): <E, _>(self: Bracket<E, _>) => Bracket<E, A>;
   <E, A, _>(self: Bracket<E, _>, a: A): Bracket<E, A>;
-} = dual(2, as_(Functor));
+} = /*#__PURE__*/ dual(2, as_(Functor));
 
 /**
  * @category mapping
  * @since 1.0.0
  */
-export const flap = flap_(Functor);
+export const flap = /*#__PURE__*/ flap_(Functor);
 
 /**
  * Maps every value to the void constant value.
@@ -321,7 +322,7 @@ export const flap = flap_(Functor);
  * @category mapping
  * @since 1.0.0
  */
-export const asUnit = asUnit_(Functor);
+export const asUnit = /*#__PURE__*/ asUnit_(Functor);
 
 type ApFirst = <E2, B>(
   second: Bracket<E2, B>,
@@ -701,7 +702,7 @@ export const tapTask: {
  * @category do notation
  * @since 1.0.0
  */
-export const Do = of({});
+export const Do = /*#__PURE__*/ of({});
 
 const bindChain = /*#__PURE__*/ bind_(Chain);
 
@@ -729,9 +730,9 @@ export const bind: <N extends string, A, E2, B>(
  * @category do notation
  * @since 1.0.0
  */
-export const bindTo = bindTo_(Functor);
+export const bindTo = /*#__PURE__*/ bindTo_(Functor);
 
-const _let = let_(Functor);
+const _let = /*#__PURE__*/ let_(Functor);
 export {
   /**
    * @category do notation
