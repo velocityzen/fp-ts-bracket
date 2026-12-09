@@ -1,26 +1,73 @@
-import * as E from "fp-ts/Either";
-import * as T from "fp-ts/Task";
-import * as TE from "fp-ts/TaskEither";
-import { test } from "vitest";
+import * as E from "fp-ts/lib/Either";
+import * as TE from "fp-ts/lib/TaskEither";
+import * as B from "../lib/Bracket";
 
-const isEither = (a: unknown): a is E.Either<Error, unknown> =>
-  Boolean(
-    a &&
-      typeof a === "object" &&
-      "_tag" in a &&
-      (a._tag === "Left" || a._tag === "Right"),
-  );
+export const sleep = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-export function testTaskEither<E, A>(
-  description: string,
-  createTest: () => T.Task<A> | TE.TaskEither<E, A>,
+export interface ResourceOptions {
+  /** fails the acquisition with this error */
+  readonly acquireError?: string;
+  /** fails the disposal with this error */
+  readonly disposeError?: string;
+  /** milliseconds the acquisition takes */
+  readonly delay?: number;
+}
+
+/**
+ * Brackets that record what happens to them, with state per call so tests
+ * can't leak into each other.
+ *
+ * The log has `acquire <name>` when an acquisition starts, `acquired <name>`
+ * or `failed <name>` when it settles, and `dispose <name>` on release.
+ */
+export function createResources() {
+  const log: Array<string> = [];
+  const open = new Set<string>();
+
+  function resource<A>(
+    name: string,
+    value: A,
+    options: ResourceOptions = {},
+  ): B.Bracket<string, A> {
+    return B.Bracket<string, A>(
+      async () => {
+        log.push(`acquire ${name}`);
+        await sleep(options.delay ?? 0);
+        if (options.acquireError !== undefined) {
+          log.push(`failed ${name}`);
+          return E.left(options.acquireError);
+        }
+        open.add(name);
+        log.push(`acquired ${name}`);
+        return E.right(value);
+      },
+      () => async () => {
+        open.delete(name);
+        log.push(`dispose ${name}`);
+        return options.disposeError === undefined
+          ? E.right(undefined)
+          : E.left(options.disposeError);
+      },
+    );
+  }
+
+  return { log, open, resource };
+}
+
+/** Runs a bracket with a `use` that returns the resource. */
+export function run<E, A>(bracket: B.Bracket<E, A>): Promise<E.Either<E, A>> {
+  return bracket((a) => TE.of<E, A>(a))();
+}
+
+/**
+ * Runs `bracket` against a fresh set of recorded resources and returns the
+ * result and the log, so two brackets can be compared for equivalence.
+ */
+export async function observe<E, A>(
+  build: (resources: ReturnType<typeof createResources>) => B.Bracket<E, A>,
 ) {
-  test(description, async () => {
-    const test = createTest();
-    const result = await test();
-
-    if (isEither(result) && E.isLeft(result)) {
-      throw result.left;
-    }
-  });
+  const resources = createResources();
+  const result = await run(build(resources));
+  return { result, log: resources.log, open: [...resources.open] };
 }

@@ -1,141 +1,196 @@
 import * as E from "fp-ts/lib/Either";
-import * as A from "fp-ts/lib/Array";
-import { constVoid, identity, pipe } from "fp-ts/lib/function";
+import { pipe } from "fp-ts/lib/function";
+import * as T from "fp-ts/lib/Task";
 import * as TE from "fp-ts/lib/TaskEither";
-import { describe, expect, test } from "vitest";
+import { describe, expect, expectTypeOf, test } from "vitest";
 import * as B from "../lib/Bracket";
-import { testTaskEither } from "./helpers";
-
-// eslint-disable-next-line @typescript-eslint/no-confusing-void-expression
-const TEVoid = TE.of(constVoid());
-const disposeVoid = () => TEVoid;
-
-function expectFrom<E, R>(brackets: B.Bracket<E, R>[]) {
-  return <T>(
-    consume: (r: R) => TE.TaskEither<E, T>,
-    expect: (values: readonly T[]) => void,
-  ) =>
-    pipe(
-      brackets,
-      A.map((bracket) => bracket(consume)),
-      TE.sequenceArray,
-      TE.map(expect),
-    );
-}
+import { Bracket as BracketNamespace } from "../lib/index";
+import { createResources, run } from "./helpers";
 
 describe("Bracket", () => {
-  testTaskEither("aquire and dispose a resource", () => {
-    let resource = 0;
-    const acquire = () => Promise.resolve(E.right(resource++));
-    const dispose = () => {
-      resource--;
-      return TEVoid;
-    };
+  test("acquires, uses and disposes in that order", async () => {
+    const { log, open, resource } = createResources();
+    const result = await resource(
+      "a",
+      1,
+    )((n) => {
+      log.push(`use ${n}`);
+      return TE.of(n + 1);
+    })();
 
-    const withBracket = B.Bracket<Error, number>(acquire, dispose);
-
-    return pipe(
-      withBracket((n) => {
-        expect(resource).toBe(1);
-        expect(n).toBe(0);
-        return TEVoid;
-      }),
-      TE.tapIO(() => () => {
-        expect(resource).toBe(0);
-      }),
-    );
-  });
-
-  let resource = 0;
-  const acquire = () => {
-    resource++;
-    return Promise.resolve(E.right("test"));
-  };
-  const dispose = () => {
-    resource--;
-    return TEVoid;
-  };
-
-  testTaskEither("Functor identity", () => {
-    const expectIdentity = expectFrom([
-      B.Bracket(acquire, dispose),
-      pipe(B.Bracket(acquire, dispose), B.map(identity)),
+    expect(result).toStrictEqual(E.right(2));
+    expect(log).toStrictEqual([
+      "acquire a",
+      "acquired a",
+      "use 1",
+      "dispose a",
     ]);
+    expect(open.size).toBe(0);
+  });
 
-    return expectIdentity(
-      (v) => TE.of(v),
-      (values) => {
-        expect(values[0]).toBe(values[1]);
-      },
+  test("a failed acquisition skips use and dispose", async () => {
+    const { log, resource } = createResources();
+    let used = false;
+    const result = await resource("a", 1, { acquireError: "no a" })(() => {
+      used = true;
+      return TE.of(0);
+    })();
+
+    expect(result).toStrictEqual(E.left("no a"));
+    expect(used).toBe(false);
+    expect(log).toStrictEqual(["acquire a", "failed a"]);
+  });
+
+  test("a failed use still disposes", async () => {
+    const { log, open, resource } = createResources();
+    const result = await resource("a", 1)(() => TE.left("use failed"))();
+
+    expect(result).toStrictEqual(E.left("use failed"));
+    expect(log).toContain("dispose a");
+    expect(open.size).toBe(0);
+  });
+
+  test("a failed dispose replaces the use result", async () => {
+    const { resource } = createResources();
+    const failing = resource("a", 1, { disposeError: "no dispose" });
+
+    expect(await failing((n) => TE.of(n))()).toStrictEqual(
+      E.left("no dispose"),
+    );
+    expect(await failing(() => TE.left("use failed"))()).toStrictEqual(
+      E.left("no dispose"),
     );
   });
 
-  testTaskEither("Functor composition", () => {
-    const f = (str: string) => `${str} ${str.length}`;
-    const g = (str: string) => `${str.length} ${str}`;
+  test("every run of the TaskEither acquires and disposes again", async () => {
+    const { log, resource } = createResources();
+    const te = resource("a", 1)((n) => TE.of(n));
 
-    const expectComposition = expectFrom([
-      pipe(B.Bracket(acquire, dispose), B.map(f), B.map(g)),
-      pipe(
-        B.Bracket(acquire, dispose),
-        B.map((n) => pipe(n, f, g)),
-      ),
+    await te();
+    await te();
+
+    expect(log.filter((line) => line === "acquired a")).toHaveLength(2);
+    expect(log.filter((line) => line === "dispose a")).toHaveLength(2);
+  });
+
+  test("use applies a function to a bracket", async () => {
+    const { resource } = createResources();
+    const result = await pipe(
+      resource("a", 1),
+      B.use((n) => TE.of(n * 10)),
+    )();
+
+    expect(result).toStrictEqual(E.right(10));
+  });
+
+  test("of holds a value without acquiring anything", async () => {
+    expect(await run(B.of(42))).toStrictEqual(E.right(42));
+  });
+
+  test("noDispose succeeds with undefined", async () => {
+    expect(await B.noDispose()()).toStrictEqual(E.right(undefined));
+  });
+
+  test("the namespace export is the module", () => {
+    expect(BracketNamespace.of).toBe(B.of);
+    expect(BracketNamespace.Bracket).toBe(B.Bracket);
+  });
+});
+
+describe("conversions", () => {
+  test("fromIO", async () => {
+    let calls = 0;
+    const bracket = B.fromIO(() => ++calls);
+
+    expect(calls).toBe(0);
+    expect(await run(bracket)).toStrictEqual(E.right(1));
+    expect(await run(B.FromIO.fromIO(() => "io"))).toStrictEqual(E.right("io"));
+  });
+
+  test("fromTask", async () => {
+    expect(await run(B.fromTask(T.of("task")))).toStrictEqual(E.right("task"));
+    expect(await run(B.FromTask.fromTask(T.of(1)))).toStrictEqual(E.right(1));
+  });
+
+  test("fromEither", async () => {
+    expect(await run(B.fromEither(E.right(1)))).toStrictEqual(E.right(1));
+    expect(await run(B.fromEither(E.left("nope")))).toStrictEqual(
+      E.left("nope"),
+    );
+    expect(await run(B.FromEither.fromEither(E.right(2)))).toStrictEqual(
+      E.right(2),
+    );
+  });
+
+  test("fromTaskEither and fromAcquire", async () => {
+    expect(B.fromAcquire).toBe(B.fromTaskEither);
+    expect(await run(B.fromTaskEither(TE.of(1)))).toStrictEqual(E.right(1));
+
+    let used = false;
+    const result = await B.fromTaskEither(TE.left("nope"))(() => {
+      used = true;
+      return TE.of(0);
+    })();
+
+    expect(result).toStrictEqual(E.left("nope"));
+    expect(used).toBe(false);
+  });
+});
+
+describe("instances", () => {
+  test("every instance carries the URI", () => {
+    for (const instance of [
+      B.Pointed,
+      B.Functor,
+      B.ApplySeq,
+      B.ApplicativeSeq,
+      B.ApplyPar,
+      B.ApplicativePar,
+      B.Chain,
+      B.Monad,
+      B.MonadIO,
+      B.MonadTask,
+      B.FromIO,
+      B.FromTask,
+      B.FromEither,
+    ]) {
+      expect(instance.URI).toBe(B.URI);
+    }
+  });
+
+  test("Monad sequences acquisitions with chain", async () => {
+    const { log, resource } = createResources();
+    const result = await run(
+      B.Monad.chain(resource("a", 1), (n) => resource("b", n + 1)),
+    );
+
+    expect(result).toStrictEqual(E.right(2));
+    expect(log).toStrictEqual([
+      "acquire a",
+      "acquired a",
+      "acquire b",
+      "acquired b",
+      "dispose b",
+      "dispose a",
     ]);
-
-    return expectComposition(
-      (v) => TE.of(v),
-      (values) => {
-        expect(values[0]).toBe(values[1]);
-      },
-    );
   });
 
-  testTaskEither("flatMap associativity", () => {
-    const f = (str: string) => `${str} ${str.length}`;
-    const g = (str: string) => `${str.length} ${str}`;
-
-    const expectComposition = expectFrom([
-      pipe(
-        // ( a > f ) > g
-        B.Bracket(acquire, dispose),
-        B.flatMap((r) => B.Bracket(TE.of(f(r)), disposeVoid)),
-        B.flatMap((r) => B.Bracket(TE.of(g(r)), disposeVoid)),
-      ),
-      pipe(
-        // a > (f > g)
-        B.Bracket(acquire, dispose),
-        B.flatMap((r) =>
-          pipe(
-            B.Bracket(TE.of(f(r)), disposeVoid),
-            B.flatMap((r) => B.Bracket(TE.of(g(r)), disposeVoid)),
-          ),
-        ),
-      ),
-    ]);
-
-    return expectComposition(
-      (v) => TE.of(v),
-      (values) => {
-        expect(values[0]).toBe(values[1]);
-      },
-    );
+  test("MonadTask lifts tasks and IO", async () => {
+    expect(await run(B.MonadTask.fromTask(T.of(1)))).toStrictEqual(E.right(1));
+    expect(await run(B.MonadIO.fromIO(() => 2))).toStrictEqual(E.right(2));
   });
+});
 
-  testTaskEither("of", () => {
-    const expectComposition = expectFrom([
-      B.Bracket(acquire, dispose),
-      B.of("test"),
-    ]);
+describe("types", () => {
+  test("ResourceOf extracts the resource type", () => {
+    const { resource } = createResources();
+    const _bracket = resource("a", { id: 1 });
 
-    return expectComposition(
-      (v) => TE.of(v),
-      (values) => {
-        expect(values[0]).toBe(values[1]);
-      },
-    );
-  });
-
-  test("All resources disposed", () => {
-    expect(resource).toBe(0);
+    expectTypeOf<B.ResourceOf<typeof _bracket>>().toEqualTypeOf<{
+      id: number;
+    }>();
+    expectTypeOf<
+      B.ResourceOf<B.Bracket<never, string>>
+    >().toEqualTypeOf<string>();
   });
 });
