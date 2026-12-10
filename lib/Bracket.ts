@@ -174,10 +174,33 @@ const rejectWith = <A>(reason: unknown): Promise<A> =>
   // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- passes a thrown value through
   Promise.reject(reason);
 
+// The library's own wrappers below travel in the same Eithers as the values of
+// `use`, acquisitions and releases, which can be anything. Each class keeps
+// its instances in a WeakSet and tells them apart by identity, which runs none
+// of the value's code and can't throw: `instanceof` runs a proxy's
+// `getPrototypeOf` trap, which throws for a revoked proxy, and the bracket
+// would then skip its release. A private-field check (`#brand in value`) is
+// as safe, but several times slower on values of many shapes, and every
+// release runs a check.
+
+const useErrors = new WeakSet<object>();
+
 /** An error from `use`, wrapped so that it can pass a bracket untouched. */
 class UseError<E> {
-  constructor(readonly error: E) {}
+  constructor(readonly error: E) {
+    useErrors.add(this);
+  }
+
+  /**
+   * Whether `value` is a `UseError`, without running any of its code. `E` is
+   * what its error is known to be, from where it was made.
+   */
+  static is<E = unknown>(value: unknown): value is UseError<E> {
+    return typeof value === "object" && value !== null && useErrors.has(value);
+  }
 }
+
+const aborts = new WeakSet<object>();
 
 /**
  * What the acquired brackets of a parallel group get back from `use` when it
@@ -186,16 +209,23 @@ class UseError<E> {
  * each bracket still reports its own release errors and nothing else.
  */
 class Abort {
-  constructor(readonly exit: Exit) {}
+  constructor(readonly exit: Exit) {
+    aborts.add(this);
+  }
+
+  /** Whether `value` is an `Abort`, without running any of its code. */
+  static is(value: unknown): value is Abort {
+    return typeof value === "object" && value !== null && aborts.has(value);
+  }
 }
 
 /** How the result a bracket got back from `use` reads as an exit. */
 const exitOf = (result: E.Either<unknown, unknown>): Exit =>
   E.isRight(result)
-    ? result.right instanceof Abort
+    ? Abort.is(result.right)
       ? result.right.exit
       : result
-    : result.left instanceof UseError
+    : UseError.is(result.left)
       ? exitOf(E.left(result.left.error))
       : result;
 
@@ -1337,7 +1367,7 @@ export const mapError: {
       ).then((result) =>
         E.isRight(result)
           ? result
-          : result.left instanceof UseError
+          : UseError.is<G>(result.left)
             ? (used ?? E.left(result.left.error))
             : E.left(f(result.left)),
       );
