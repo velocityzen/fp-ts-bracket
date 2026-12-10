@@ -51,12 +51,16 @@ import { dual } from "./internalGenerics.js";
 import { enter } from "./internalStack.js";
 
 /**
+ * The tag fp-ts's higher-kinded types use to find `Bracket`.
+ *
  * @category type lambdas
  * @since 1.0.0
  */
 export const URI = "Bracket";
 
 /**
+ * The type of `URI`.
+ *
  * @category type lambdas
  * @since 1.0.0
  */
@@ -334,6 +338,8 @@ export const use =
     widen<E1 | E2, R>(bracket)(f);
 
 /**
+ * The `Pointed` instance, with `of`.
+ *
  * @category instances
  * @since 1.0.0
  */
@@ -345,12 +351,18 @@ export const Pointed: Pointed2<URI> = {
 };
 
 /**
+ * A bracket whose resource is `x`, with nothing to acquire or release. It calls
+ * `use` each time the TaskEither runs.
+ *
  * @category constructors
  * @since 1.0.0
  */
 export const of: <E = never, T = never>(x: T) => Bracket<E, T> = Pointed.of;
 
 /**
+ * A release that does nothing, for a resource that needs no cleanup:
+ * `Bracket(acquire, noDispose)`.
+ *
  * @category utils
  * @since 1.0.0
  */
@@ -358,6 +370,9 @@ export const noDispose = <E>(): TE.TaskEither<E, undefined> =>
   TE.of<E, undefined>(undefined);
 
 /**
+ * A bracket that acquires the result of an IO and has nothing to release. It
+ * can't fail, so its error type defaults to `never`.
+ *
  * @category conversions
  * @since 1.0.0
  */
@@ -365,6 +380,8 @@ export const fromIO = <E = never, R = never>(fa: IO<R>): Bracket<E, R> =>
   acquireOnly<E, R>(TE.fromIO(fa));
 
 /**
+ * The `FromIO` instance, with `fromIO`.
+ *
  * @category instances
  * @since 1.0.0
  */
@@ -374,6 +391,9 @@ export const FromIO: FromIO2<URI> = {
 };
 
 /**
+ * A bracket that acquires the result of a Task and has nothing to release. It
+ * can't fail, so its error type defaults to `never`.
+ *
  * @category conversions
  * @since 1.0.0
  */
@@ -381,6 +401,8 @@ export const fromTask = <E = never, R = never>(fa: T.Task<R>): Bracket<E, R> =>
   acquireOnly<E, R>(TE.fromTask(fa));
 
 /**
+ * The `FromTask` instance, with `fromIO` and `fromTask`.
+ *
  * @category instances
  * @since 1.0.0
  */
@@ -413,6 +435,9 @@ export const fromTaskK =
     fromTask(f(...a));
 
 /**
+ * A bracket that acquires with a TaskEither and has nothing to release. A Left
+ * fails the bracket without running `use`.
+ *
  * @category conversions
  * @since 1.0.0
  */
@@ -421,7 +446,8 @@ export const fromTaskEither: NaturalTransformation22<TE.URI, URI> = <E, R>(
 ) => acquireOnly<E, R>(fa);
 
 /**
- * alias for fromTaskEither
+ * An alias for `fromTaskEither`: a bracket that acquires with a TaskEither and
+ * has nothing to release.
  *
  * @category constructors
  * @since 1.0.0
@@ -443,6 +469,9 @@ export const fromTaskEitherK =
     fromTaskEither(f(...a));
 
 /**
+ * A bracket that acquires the value of a Right and has nothing to release. A
+ * Left fails the bracket without running `use`.
+ *
  * @category conversions
  * @since 1.0.0
  */
@@ -450,6 +479,8 @@ export const fromEither = <E, R>(fa: E.Either<E, R>): Bracket<E, R> =>
   acquireOnly<E, R>(TE.fromEither(fa));
 
 /**
+ * The `FromEither` instance, with `fromEither`.
+ *
  * @category instances
  * @since 1.0.0
  */
@@ -493,6 +524,8 @@ export const fromOptionK = /*#__PURE__*/ fromOptionK_(FromEither);
 export const fromPredicate = /*#__PURE__*/ fromPredicate_(FromEither);
 
 /**
+ * The `Functor` instance, with `map`.
+ *
  * @category instances
  * @since 1.0.0
  */
@@ -514,6 +547,9 @@ export const Functor: Functor2<URI> = {
 };
 
 /**
+ * Maps the resource with `f` before `use` gets it. The release still gets the
+ * resource as it was acquired.
+ *
  * @category mapping
  * @since 1.0.0
  */
@@ -534,6 +570,8 @@ export const as: {
 } = /*#__PURE__*/ dual(2, as_(Functor));
 
 /**
+ * Applies the resource, a function, to `a`.
+ *
  * @category mapping
  * @since 1.0.0
  */
@@ -612,6 +650,9 @@ const apSWith = (F: Apply2<URI>): ApS => {
 // -------------------------------------------------------------------------------------
 
 /**
+ * The `Apply` instance that acquires in sequence: `ap` acquires the function's
+ * resource, then the value's inside it, and releases them in reverse.
+ *
  * @category instances
  * @since 1.0.0
  */
@@ -627,7 +668,8 @@ export const ApplySeq: Apply2<URI> = {
 };
 
 /**
- * Runs computations sequentially.
+ * The `Applicative` instance that acquires in sequence: `of` and the `ap` of
+ * `ApplySeq`.
  *
  * @category instances
  * @since 1.0.0
@@ -650,12 +692,18 @@ export const apSeq =
     ApplySeq.ap(widen<E1 | E2, (a: A) => B>(fab), widen<E1 | E2, A>(fa));
 
 /**
+ * Acquires `first`, then `second` inside it, and keeps the resource of `first`.
+ * They are released in reverse.
+ *
  * @category apply
  * @since 1.0.0
  */
 export const apFirstSeq: ApFirst = /*#__PURE__*/ apFirstWith(ApplySeq);
 
 /**
+ * Acquires `first`, then `second` inside it, and keeps the resource of
+ * `second`. They are released in reverse.
+ *
  * @category apply
  * @since 1.0.0
  */
@@ -698,6 +746,10 @@ export const sequenceTSeq: SequenceT = /*#__PURE__*/ sequenceT_(
 ) as unknown as SequenceT;
 
 /**
+ * Like `sequenceTSeq`, for a record: combines brackets into one whose resource
+ * is a record with the same keys. It acquires them one after another, in key
+ * order, and releases them in reverse.
+ *
  * @category sequencing
  * @since 1.0.0
  */
@@ -836,12 +888,18 @@ export const ApplyPar: Apply2<URI> = {
 };
 
 /**
+ * The `Applicative` instance that acquires in parallel: `of` and the `ap` of
+ * `ApplyPar`.
+ *
  * @category instances
  * @since 1.0.0
  */
 export const ApplicativePar: Applicative2<URI> = { ...Pointed, ...ApplyPar };
 
 /**
+ * Applies the resource of `fab`, a function, to the resource of `fa`. Both are
+ * acquired at once and released together, once the outcome is known.
+ *
  * @category apply
  * @since 1.0.0
  */
@@ -851,12 +909,18 @@ export const ap =
     ApplyPar.ap(widen<E1 | E2, (a: A) => B>(fab), widen<E1 | E2, A>(fa));
 
 /**
+ * Acquires `first` and `second` at once and keeps the resource of `first`. Both
+ * are released together, once the outcome is known.
+ *
  * @category apply
  * @since 1.0.0
  */
 export const apFirst: ApFirst = /*#__PURE__*/ apFirstWith(ApplyPar);
 
 /**
+ * Acquires `first` and `second` at once and keeps the resource of `second`.
+ * Both are released together, once the outcome is known.
+ *
  * @category apply
  * @since 1.0.0
  */
@@ -898,6 +962,10 @@ export const sequenceT: SequenceT = ((
 ) => allPar(brackets)) as unknown as SequenceT;
 
 /**
+ * Like `sequenceT`, for a record: combines brackets into one whose resource is
+ * a record with the same keys. It acquires them all at once and releases them
+ * together. If several fail, the error is the first in key order.
+ *
  * @category sequencing
  * @since 1.0.0
  */
@@ -921,6 +989,9 @@ export const sequenceS: SequenceS = ((
 // -------------------------------------------------------------------------------------
 
 /**
+ * The `Chain` instance: `chain` acquires a resource that depends on another
+ * one, inside it, and releases it first.
+ *
  * @category instances
  * @since 1.0.0
  */
@@ -935,6 +1006,8 @@ export const Chain: Chain2<URI> = {
 };
 
 /**
+ * The `Monad` instance, with `of` and the `chain` of `Chain`.
+ *
  * @category instances
  * @since 1.0.0
  */
@@ -944,6 +1017,8 @@ export const Monad: Monad2<URI> = {
 };
 
 /**
+ * The `MonadIO` instance: `Monad` with `fromIO`.
+ *
  * @category instances
  * @since 1.0.0
  */
@@ -953,6 +1028,8 @@ export const MonadIO: MonadIO2<URI> = {
 };
 
 /**
+ * The `MonadTask` instance: `MonadIO` with `fromTask`.
+ *
  * @category instances
  * @since 1.0.0
  */
@@ -1134,6 +1211,9 @@ export const tap: {
 );
 
 /**
+ * Runs an IO with the resource after the acquisition and before `use`, and
+ * keeps the resource.
+ *
  * @category combinators
  * @since 1.0.0
  */
@@ -1143,6 +1223,9 @@ export const tapIO: {
 } = /*#__PURE__*/ dual(2, tapIO_(FromIO, Chain));
 
 /**
+ * Checks the resource with an Either after the acquisition, and keeps it. A
+ * Left fails the bracket, and releases the resource without running `use`.
+ *
  * @category combinators
  * @since 1.0.0
  */
@@ -1157,6 +1240,9 @@ export const tapEither: {
 } = /*#__PURE__*/ dual(2, tapEither_(FromEither, Chain));
 
 /**
+ * Runs a Task with the resource after the acquisition and before `use`, and
+ * keeps the resource.
+ *
  * @category combinators
  * @since 1.0.0
  */
@@ -1309,6 +1395,9 @@ export const orElse =
 // -------------------------------------------------------------------------------------
 
 /**
+ * Starts do notation: a bracket whose resource is an empty record, with nothing
+ * to acquire or release.
+ *
  * @category do notation
  * @since 1.0.0
  */
@@ -1317,6 +1406,9 @@ export const Do = /*#__PURE__*/ of({});
 const bindChain = /*#__PURE__*/ bind_(Chain);
 
 /**
+ * Adds a resource under `name`, acquired by `f` from the resources so far. It's
+ * acquired after them, inside them, and released before them.
+ *
  * @category do notation
  * @since 1.0.0
  */
@@ -1337,6 +1429,9 @@ export const bind: <N extends string, A, E2, B>(
     bindChain(name, (a: A) => widen<E1 | E2, B>(f(a)))(widen<E1 | E2, A>(ma));
 
 /**
+ * Starts do notation from a bracket: its resource goes under `name` in a
+ * record.
+ *
  * @category do notation
  * @since 1.0.0
  */
@@ -1345,6 +1440,9 @@ export const bindTo = /*#__PURE__*/ bindTo_(Functor);
 const _let = /*#__PURE__*/ let_(Functor);
 export {
   /**
+   * Adds a value computed from the resources so far under `name`. Nothing is
+   * acquired or released.
+   *
    * @category do notation
    * @since 1.0.0
    */
@@ -1352,12 +1450,18 @@ export {
 };
 
 /**
+ * Adds the resource of `fb` under `name`, acquired at the same time as the
+ * resources so far and released together with them.
+ *
  * @category do notation
  * @since 1.0.0
  */
 export const apS: ApS = /*#__PURE__*/ apSWith(ApplyPar);
 
 /**
+ * Adds the resource of `fb` under `name`. It's acquired after the resources so
+ * far, inside them, and released before them.
+ *
  * @category do notation
  * @since 1.0.0
  */
