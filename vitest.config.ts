@@ -6,6 +6,8 @@ export default defineConfig({
   test: {
     coverage: {
       include: ["lib/**/*.ts"],
+      // just under what the tests cover: test:coverage fails if less is
+      thresholds: { statements: 99, branches: 96, functions: 98, lines: 99 },
     },
     typecheck: {
       enabled: true,
